@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>所要時間 × 面積 難易度設計グラフ | 関東1都6県 リアル陣取り合戦</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span>📊 所要時間 × 面積 難易度設計グラフ</span>
+        <span id="sourceBadge" class="badge">読み込み中...</span>
+      </div>
+      <div style="display:flex; gap:0.4rem;">
+        <a href="/" class="btn btn-sm">🗺️ 陣取りマップへ</a>
+        <a href="/admin" class="btn btn-sm">⚙️ 管理人画面へ</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- インタラクティブ散布図 -->
+    <div class="card">
+      <div class="card-title">
+        <span>たまプラーザ駅（土曜朝8:30発・公共交通機関）からの所要時間 × 市区町村面積（全346自治体）</span>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.8rem; align-items:center;">
+        <select id="aPrefFilter" class="select" style="max-width:150px;" onchange="updateScatter()">
+          <option value="">全1都6県</option>
+          <option value="神奈川県">神奈川県</option>
+          <option value="東京都">東京都</option>
+          <option value="埼玉県">埼玉県</option>
+          <option value="千葉県">千葉県</option>
+          <option value="茨城県">茨城県</option>
+          <option value="栃木県">栃木県</option>
+          <option value="群馬県">群馬県</option>
+        </select>
+        <select id="aScaleSelect" class="select" style="max-width:170px;" onchange="updateScatter()">
+          <option value="logarithmic">Y軸: 対数スケール（推奨）</option>
+          <option value="linear">Y軸: 通常スケール</option>
+        </select>
+        <input id="aSearch" class="input" style="max-width:210px;" placeholder="市区町村名をハイライト検索..." oninput="updateScatter()" />
+        <span style="font-size:0.78rem; color:var(--text-muted);">※点にカーソルを合わせると詳細・推奨難易度・経路概要を表示</span>
+      </div>
+      <div style="position:relative; height:500px;">
+        <canvas id="scatterCanvas"></canvas>
+      </div>
+    </div>
+
+    <!-- 生成済み高解像度レポートグラフ -->
+    <div class="card">
+      <div class="card-title"><span>🖼️ 全体分析レポート画像（ダウンロード可）</span></div>
+      <div class="grid-2">
+        <div>
+          <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.4rem;">1. 所要時間 × 面積 散布図（難易度ゾーン付き）</p>
+          <a href="/static/charts/time_vs_area_scatter.png" target="_blank">
+            <img src="/static/charts/time_vs_area_scatter.png" style="width:100%; border-radius:8px; border:1px solid var(--border);" alt="所要時間×面積散布図" />
+          </a>
+        </div>
+        <div>
+          <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.4rem;">2. 面積効率（km²/分）TOP20 & 推奨難易度分布</p>
+          <a href="/static/charts/difficulty_matrix.png" target="_blank">
+            <img src="/static/charts/difficulty_matrix.png" style="width:100%; border-radius:8px; border:1px solid var(--border);" alt="難易度バランス分析" />
+          </a>
+        </div>
+      </div>
+      <div style="margin-top:0.85rem;">
+        <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.4rem;">3. 都県別の戦力比較（総面積・所要時間中央値・1自治体平均面積）</p>
+        <a href="/static/charts/prefecture_summary.png" target="_blank">
+          <img src="/static/charts/prefecture_summary.png" style="width:100%; border-radius:8px; border:1px solid var(--border);" alt="都県別比較" />
+        </a>
+      </div>
+    </div>
+
+    <!-- データテーブル -->
+    <div class="card">
+      <div class="card-title">
+        <span>📋 全346市区町村データ一覧（ソート可能）</span>
+        <select id="sortSelect" class="select" style="max-width:220px;" onchange="renderTable()">
+          <option value="efficiency_desc">面積効率 (km²/分) が高い順</option>
+          <option value="time_asc">所要時間が短い順</option>
+          <option value="time_desc">所要時間が長い順</option>
+          <option value="area_desc">面積が大きい順</option>
+          <option value="area_asc">面積が小さい順</option>
+        </select>
+      </div>
+      <div class="table-wrap" style="max-height:480px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>都県</th>
+              <th>市区町村</th>
+              <th>所要時間(分)</th>
+              <th>面積(km²)</th>
+              <th>面積効率(km²/分)</th>
+              <th>推奨難易度</th>
+              <th>データ種別</th>
+              <th>経路概要</th>
+            </tr>
+          </thead>
+          <tbody id="analyticsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/analytics.js"></script>
+</body>
+</html>

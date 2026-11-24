@@ -1,0 +1,489 @@
+// 管理人ダッシュボードフロントエンドロジック
+
+let adminToken = sessionStorage.getItem("jintori_admin_token") || "";
+let stateData = null;
+let dashData = null;
+
+function showToast(msg) {
+  const box = document.getElementById("toastContainer");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 4500);
+}
+
+function adminHeaders(extra = {}) {
+  return { "X-Admin-Token": adminToken, ...extra };
+}
+
+async function handleAdminLogin(e) {
+  e.preventDefault();
+  const pin = document.getElementById("adminPinInput").value.trim();
+  const res = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role: "admin", pin }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.detail || "パスワードが違います");
+    return;
+  }
+  adminToken = data.token;
+  sessionStorage.setItem("jintori_admin_token", adminToken);
+  document.getElementById("adminLoginModal").classList.add("hidden");
+  await refreshAll();
+}
+
+function logoutAdmin() {
+  sessionStorage.removeItem("jintori_admin_token");
+  adminToken = "";
+  document.getElementById("adminLoginModal").classList.remove("hidden");
+}
+
+async function refreshAll() {
+  if (!adminToken) {
+    document.getElementById("adminLoginModal").classList.remove("hidden");
+    return;
+  }
+  try {
+    const [stRes, dRes] = await Promise.all([
+      fetch("/api/state?viewer_team=admin", { headers: adminHeaders() }),
+      fetch("/api/admin/dashboard", { headers: adminHeaders() }),
+    ]);
+    if (dRes.status === 401) {
+      logoutAdmin();
+      return;
+    }
+    stateData = await stRes.json();
+    dashData = await dRes.json();
+    renderAll();
+  } catch (err) {
+    showToast("データ取得エラー: " + err.message);
+  }
+}
+
+function renderAll() {
+  const s = stateData.settings;
+  const sc = stateData.scores;
+  const rev = stateData.reveal;
+
+  // Header
+  const stEl = document.getElementById("adminGameStatus");
+  const stLabels = { waiting: "待機中", running: "開催中", paused: "一時停止", finished: "終了" };
+  stEl.textContent = stLabels[s.game_status] || s.game_status;
+  stEl.className = `badge badge-${s.game_status}`;
+
+  const revEl = document.getElementById("adminRevealBadge");
+  revEl.textContent = rev.is_revealed ? `👁️ 公開中: ${rev.reason}` : `🔒 非公開: ${rev.reason}`;
+  revEl.className = `badge ${rev.is_revealed ? "badge-reveal-on" : "badge-reveal-off"}`;
+
+  // Scores
+  document.getElementById("aName").textContent = sc.A.name;
+  document.getElementById("aCount").textContent = `${sc.A.count} 自治体`;
+  document.getElementById("aTotal").textContent = `${sc.A.total_area_km2.toLocaleString()} km²`;
+  document.getElementById("aBreakdown").textContent = `陣地 ${sc.A.territory_area_km2} + ボーナス ${sc.A.bonus_area_km2}`;
+
+  document.getElementById("bName").textContent = sc.B.name;
+  document.getElementById("bCount").textContent = `${sc.B.count} 自治体`;
+  document.getElementById("bTotal").textContent = `${sc.B.total_area_km2.toLocaleString()} km²`;
+  document.getElementById("bBreakdown").textContent = `陣地 ${sc.B.territory_area_km2} + ボーナス ${sc.B.bonus_area_km2}`;
+
+  const pending = dashData.claims.filter((c) => c.status === "pending").length;
+  document.getElementById("pendingCount").textContent = `${pending} 件`;
+  document.getElementById("apiMeasuredInfo").textContent =
+    `Google Maps実測: ${stateData.stats.api_measured_count} / ${stateData.stats.total_municipalities} 自治体`;
+
+  renderClaims();
+  renderTerritoriesTable();
+  renderMissions();
+  renderSettingsForm();
+  renderRevealSchedules();
+  renderLogs();
+}
+
+function renderClaims() {
+  const box = document.getElementById("adminClaimsList");
+  const claims = dashData.claims;
+  if (claims.length === 0) {
+    box.innerHTML = `<div class="card">まだクリア申請はありません。</div>`;
+    return;
+  }
+  box.innerHTML = claims
+    .map((c) => {
+      const teamLabel = c.team === "A" ? stateData.settings.team_a_name : stateData.settings.team_b_name;
+      const isPending = c.status === "pending";
+      const badge =
+        c.status === "pending"
+          ? `<span class="badge badge-waiting">審査待ち</span>`
+          : c.status === "approved"
+          ? `<span class="badge badge-running">承認済</span>`
+          : `<span class="badge badge-finished">却下</span>`;
+      const photoHtml = c.photo_url
+        ? `<div><a href="${c.photo_url}" target="_blank"><img src="${c.photo_url}" class="claim-photo" alt="証拠写真" /></a></div>`
+        : "";
+      const actionsHtml = isPending
+        ? `
+          <div style="display:flex; gap:0.45rem; align-items:center; margin-top:0.65rem; flex-wrap:wrap;">
+            <input id="note-${c.id}" class="input" style="max-width:260px;" placeholder="メモ・却下理由（任意）" />
+            <button class="btn btn-success btn-sm" onclick="reviewClaim(${c.id}, 'approve')">✅ 承認して陣地付与</button>
+            <button class="btn btn-danger btn-sm" onclick="reviewClaim(${c.id}, 'reject')">❌ 却下</button>
+          </div>
+        `
+        : `<div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.3rem;">処理時刻: ${c.reviewed_at || "-"} ${c.admin_note ? "/ メモ: " + c.admin_note : ""}</div>`;
+      return `
+        <div class="card" style="${isPending ? "border-color:#f59e0b;" : ""}">
+          <div class="card-title">
+            <span>[${teamLabel}] ${c.prefecture} ${c.municipality_name} (${c.area_km2} km²)</span>
+            ${badge}
+          </div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">
+            申請者: ${c.player_name} | ${c.created_at} | 現在の所有: ${c.current_owner || "未獲得"}
+          </div>
+          ${c.comment ? `<div style="margin-top:0.4rem;font-size:0.88rem;">💬 ${c.comment}</div>` : ""}
+          ${photoHtml}
+          ${actionsHtml}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function reviewClaim(id, action) {
+  const noteEl = document.getElementById(`note-${id}`);
+  const admin_note = noteEl ? noteEl.value.trim() : "";
+  const res = await fetch(`/api/admin/claims/${id}/review`, {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ action, admin_note }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showToast("エラー: " + (data.detail || "処理失敗"));
+    return;
+  }
+  showToast(action === "approve" ? "✅ 承認しました！" : "❌ 却下しました");
+  await refreshAll();
+}
+
+function renderTerritoriesTable() {
+  if (!stateData) return;
+  const kw = document.getElementById("tSearch").value.trim().toLowerCase();
+  const pref = document.getElementById("tPref").value;
+  const owner = document.getElementById("tOwner").value;
+
+  const list = stateData.municipalities.filter((m) => {
+    if (pref && m.prefecture !== pref) return false;
+    if (owner === "NONE" && m.owner_team !== "") return false;
+    if ((owner === "A" || owner === "B") && m.owner_team !== owner) return false;
+    if (kw && !m.name.toLowerCase().includes(kw) && !m.prefecture.toLowerCase().includes(kw)) return false;
+    return true;
+  });
+
+  const tbody = document.getElementById("territoriesTbody");
+  tbody.innerHTML = list
+    .slice(0, 150)
+    .map((m) => {
+      const stars = "★".repeat(m.difficulty);
+      return `
+        <tr>
+          <td><strong>${m.name}</strong><br><span style="font-size:0.74rem;color:var(--text-muted);">${m.prefecture} (${m.code})</span></td>
+          <td>${m.area_km2} km²</td>
+          <td>${m.transit_minutes}分<br><span style="font-size:0.7rem;color:var(--text-muted);">${m.transit_source === "google_maps_api" ? "実測" : "推定"}</span></td>
+          <td class="stars">${stars}</td>
+          <td>
+            <div style="display:flex; gap:0.25rem;">
+              <button class="btn btn-sm ${m.owner_team === "" ? "btn-primary" : ""}" onclick="setOwner('${m.code}', '')">未</button>
+              <button class="btn btn-sm ${m.owner_team === "A" ? "btn-danger" : ""}" onclick="setOwner('${m.code}', 'A')">A</button>
+              <button class="btn btn-sm ${m.owner_team === "B" ? "btn-primary" : ""}" style="${m.owner_team === "B" ? "background:#2563eb;" : ""}" onclick="setOwner('${m.code}', 'B')">B</button>
+            </div>
+          </td>
+          <td>
+            <button class="btn btn-sm" onclick="openQuestModal('${m.code}')">✏️ 編集</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function setOwner(code, team) {
+  const res = await fetch(`/api/admin/municipalities/${code}`, {
+    method: "PATCH",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ owner_team: team }),
+  });
+  if (res.ok) {
+    showToast("所有チームを更新しました");
+    await refreshAll();
+  }
+}
+
+function openQuestModal(code) {
+  const m = stateData.municipalities.find((x) => x.code === code);
+  if (!m) return;
+  document.getElementById("qmHeader").textContent = `${m.prefecture} ${m.name} のクエスト編集`;
+  document.getElementById("qmCode").value = m.code;
+  document.getElementById("qmDiff").value = String(m.difficulty);
+  document.getElementById("qmTime").value = m.transit_minutes;
+  document.getElementById("qmTitle").value = m.quest_title;
+  document.getElementById("qmDesc").value = m.quest_description;
+  document.getElementById("questModal").classList.remove("hidden");
+}
+
+function closeQuestModal() {
+  document.getElementById("questModal").classList.add("hidden");
+}
+
+async function saveQuestModal(e) {
+  e.preventDefault();
+  const code = document.getElementById("qmCode").value;
+  const payload = {
+    difficulty: Number(document.getElementById("qmDiff").value),
+    transit_minutes: Number(document.getElementById("qmTime").value),
+    quest_title: document.getElementById("qmTitle").value,
+    quest_description: document.getElementById("qmDesc").value,
+  };
+  const res = await fetch(`/api/admin/municipalities/${code}`, {
+    method: "PATCH",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    closeQuestModal();
+    showToast("クエスト情報を保存しました");
+    await refreshAll();
+  }
+}
+
+function renderMissions() {
+  const box = document.getElementById("adminMissionsList");
+  const list = stateData.missions || [];
+  if (list.length === 0) {
+    box.innerHTML = `<div class="card">ミッションがありません</div>`;
+    return;
+  }
+  box.innerHTML = list
+    .map((m) => {
+      const stBadge =
+        m.status === "active"
+          ? `<span class="badge badge-running">⚡ 発動中</span>`
+          : m.status === "scheduled"
+          ? `<span class="badge badge-waiting">🕒 予約済</span>`
+          : `<span class="badge badge-paused">終了</span>`;
+      return `
+        <div class="card">
+          <div class="card-title"><span>${m.title}</span>${stBadge}</div>
+          <div style="font-size:0.78rem;color:var(--text-muted);">🕒 ${m.trigger_time}〜${m.end_time} | 報酬: +${m.reward_area_km2} km²</div>
+          <div style="font-size:0.84rem;margin:0.4rem 0;">${m.description}</div>
+          <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+            ${m.status !== "active" ? `<button class="btn btn-sm btn-warning" onclick="updateMission(${m.id}, {status:'active'})">⚡ 今すぐ発動</button>` : ""}
+            ${m.status === "active" ? `<button class="btn btn-sm" onclick="updateMission(${m.id}, {status:'completed'})">完了にする</button>` : ""}
+            ${!m.winner_team ? `<button class="btn btn-sm btn-danger" onclick="updateMission(${m.id}, {winner_team:'A', status:'completed'})">🏆 A達成(+${m.reward_area_km2})</button>` : ""}
+            ${!m.winner_team ? `<button class="btn btn-sm btn-primary" onclick="updateMission(${m.id}, {winner_team:'B', status:'completed'})">🏆 B達成(+${m.reward_area_km2})</button>` : ""}
+            <button class="btn btn-sm" onclick="deleteMission(${m.id})">🗑 削除</button>
+          </div>
+          ${m.winner_team ? `<div style="margin-top:0.35rem;font-size:0.78rem;color:#86efac;">達成済み: チーム${m.winner_team}</div>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function createMission(e) {
+  e.preventDefault();
+  const payload = {
+    title: document.getElementById("mTitle").value.trim(),
+    description: document.getElementById("mDesc").value.trim(),
+    trigger_time: document.getElementById("mTrigger").value,
+    end_time: document.getElementById("mEnd").value,
+    reward_area_km2: Number(document.getElementById("mRewardArea").value || 0),
+    status: document.getElementById("mStatus").value,
+  };
+  const res = await fetch("/api/admin/missions", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    document.getElementById("mTitle").value = "";
+    document.getElementById("mDesc").value = "";
+    showToast("ミッションを登録しました！");
+    await refreshAll();
+  }
+}
+
+async function updateMission(id, body) {
+  const res = await fetch(`/api/admin/missions/${id}`, {
+    method: "PATCH",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(body),
+  });
+  if (res.ok) {
+    showToast("ミッションを更新しました");
+    await refreshAll();
+  }
+}
+
+async function deleteMission(id) {
+  if (!confirm("このミッションを削除しますか？")) return;
+  const res = await fetch(`/api/admin/missions/${id}`, {
+    method: "DELETE",
+    headers: adminHeaders(),
+  });
+  if (res.ok) {
+    showToast("削除しました");
+    await refreshAll();
+  }
+}
+
+function renderRevealSchedules() {
+  const box = document.getElementById("revealSchedulesList");
+  box.innerHTML = dashData.schedules
+    .map(
+      (s) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:0.45rem 0;border-bottom:1px solid var(--border);font-size:0.84rem;">
+        <span><strong>${s.reveal_time}</strong>（${s.duration_minutes}分間） ${s.label || ""}</span>
+        <button class="btn btn-sm btn-danger" onclick="deleteRevealSchedule(${s.id})">削除</button>
+      </div>
+    `
+    )
+    .join("");
+}
+
+async function addRevealSchedule(e) {
+  e.preventDefault();
+  const payload = {
+    reveal_time: document.getElementById("rTime").value,
+    duration_minutes: Number(document.getElementById("rDur").value || 15),
+    label: document.getElementById("rLabel").value.trim(),
+  };
+  const res = await fetch("/api/admin/reveal-schedules", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    document.getElementById("rLabel").value = "";
+    showToast("公開スケジュールを追加しました");
+    await refreshAll();
+  }
+}
+
+async function deleteRevealSchedule(id) {
+  await fetch(`/api/admin/reveal-schedules/${id}`, { method: "DELETE", headers: adminHeaders() });
+  await refreshAll();
+}
+
+function renderSettingsForm() {
+  const s = stateData.settings;
+  document.getElementById("sStartTime").value = s.start_time || "08:30";
+  document.getElementById("sEndTime").value = s.end_time || "20:30";
+  document.getElementById("sTeamAName").value = s.team_a_name || "";
+  document.getElementById("sTeamBName").value = s.team_b_name || "";
+  document.getElementById("sTeamABonus").value = s.team_a_bonus_area || "0";
+  document.getElementById("sTeamBBonus").value = s.team_b_bonus_area || "0";
+  document.getElementById("sAllowSteal").value = s.allow_steal || "0";
+  document.getElementById("sAnnouncement").value = s.announcement || "";
+}
+
+async function saveSettings(e) {
+  e.preventDefault();
+  const payload = {
+    start_time: document.getElementById("sStartTime").value,
+    end_time: document.getElementById("sEndTime").value,
+    team_a_name: document.getElementById("sTeamAName").value,
+    team_b_name: document.getElementById("sTeamBName").value,
+    team_a_bonus_area: document.getElementById("sTeamABonus").value,
+    team_b_bonus_area: document.getElementById("sTeamBBonus").value,
+    allow_steal: document.getElementById("sAllowSteal").value,
+    announcement: document.getElementById("sAnnouncement").value,
+  };
+  const res = await fetch("/api/admin/settings", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    showToast("設定を保存しました");
+    await refreshAll();
+  }
+}
+
+async function setGameStatus(status) {
+  await fetch("/api/admin/settings", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ game_status: status }),
+  });
+  showToast(`ゲーム状態を「${status}」に変更しました`);
+  await refreshAll();
+}
+
+async function setRevealOverride(mode) {
+  await fetch("/api/admin/settings", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ manual_reveal_override: mode }),
+  });
+  showToast("相手チーム公開モードを変更しました");
+  await refreshAll();
+}
+
+async function resetGame() {
+  if (!confirm("本当に全チームの獲得陣地・申請履歴・ボーナス面積をリセットしますか？")) return;
+  await fetch("/api/admin/reset-game", { method: "POST", headers: adminHeaders() });
+  showToast("ゲームデータを初期化しました");
+  await refreshAll();
+}
+
+function renderLogs() {
+  const box = document.getElementById("adminLogsList");
+  box.innerHTML = dashData.logs
+    .map(
+      (l) => `
+      <div style="padding:0.4rem 0;border-bottom:1px solid var(--border);font-size:0.82rem;">
+        <span style="color:var(--text-muted);">${l.created_at}</span>
+        <span class="badge" style="margin:0 0.35rem;">${l.event_type}</span>
+        <span>${l.message}</span>
+      </div>
+    `
+    )
+    .join("");
+}
+
+function switchAdminTab(name) {
+  for (const t of ["claims", "territories", "missions", "settings", "logs"]) {
+    document.getElementById(`atab-${t}`).classList.toggle("active", t === name);
+    document.getElementById(`apane-${t}`).classList.toggle("hidden", t !== name);
+  }
+}
+
+function connectAdminSSE() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "new_claim") {
+        showToast(`📥 新着クリア申請: チーム${msg.payload.team} → ${msg.payload.municipality_name}`);
+        refreshAll();
+      } else if (msg.type === "state_updated" || msg.type === "mission_activated" || msg.type === "reveal_changed") {
+        refreshAll();
+      }
+    } catch {}
+  };
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectAdminSSE, 4000);
+  };
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  if (!adminToken) {
+    document.getElementById("adminLoginModal").classList.remove("hidden");
+  } else {
+    refreshAll();
+  }
+  connectAdminSSE();
+});

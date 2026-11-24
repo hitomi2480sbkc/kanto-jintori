@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>管理人ダッシュボード | 関東1都6県 リアル陣取り合戦</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span>⚙️ 管理人コントロールパネル</span>
+        <span id="adminGameStatus" class="badge badge-waiting">待機中</span>
+        <span id="adminRevealBadge" class="badge badge-reveal-off">-</span>
+      </div>
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+        <a href="/" class="btn btn-sm">🗺️ 参加者画面へ</a>
+        <a href="/analytics" class="btn btn-sm">📊 難易度グラフ</a>
+        <button class="btn btn-sm" onclick="refreshAll()">🔄 再読込</button>
+        <button class="btn btn-sm btn-danger" onclick="logoutAdmin()">ログアウト</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- リアルタイム戦況サマリー（管理人は常に両チームの正確な数値を把握可能） -->
+    <div class="grid-4" style="margin-bottom:1rem;">
+      <div class="team-card team-a">
+        <div class="team-title"><span id="aName">レッドチーム</span><span id="aCount">0自治体</span></div>
+        <div class="team-score" id="aTotal">0.00 km²</div>
+        <div class="team-sub" id="aBreakdown">陣地 0 + ボーナス 0</div>
+      </div>
+      <div class="team-card team-b">
+        <div class="team-title"><span id="bName">ブルーチーム</span><span id="bCount">0自治体</span></div>
+        <div class="team-score" id="bTotal">0.00 km²</div>
+        <div class="team-sub" id="bBreakdown">陣地 0 + ボーナス 0</div>
+      </div>
+      <div class="card" style="margin-bottom:0;">
+        <div style="font-size:0.78rem; color:var(--text-muted);">未処理クリア申請</div>
+        <div style="font-size:1.5rem; font-weight:800; color:#fbbf24;" id="pendingCount">0 件</div>
+        <div style="font-size:0.74rem; color:var(--text-muted);" id="apiMeasuredInfo">-</div>
+      </div>
+      <div class="card" style="margin-bottom:0;">
+        <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.35rem;">クイックゲーム制御</div>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+          <button class="btn btn-sm btn-success" onclick="setGameStatus('running')">▶ 開始</button>
+          <button class="btn btn-sm btn-warning" onclick="setGameStatus('paused')">⏸ 一時停止</button>
+          <button class="btn btn-sm btn-danger" onclick="setGameStatus('finished')">🏁 終了</button>
+        </div>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.35rem;">
+          <button class="btn btn-sm btn-primary" onclick="setRevealOverride('force_show')">👁️ 今すぐ公開</button>
+          <button class="btn btn-sm" onclick="setRevealOverride('auto')">🕒 自動公開</button>
+          <button class="btn btn-sm" onclick="setRevealOverride('force_hide')">🔒 強制非公開</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 管理人タブ -->
+    <div class="panel-tabs" style="border-radius:10px 10px 0 0; border:1px solid var(--border);">
+      <button class="panel-tab active" id="atab-claims" onclick="switchAdminTab('claims')">📥 承認キュー</button>
+      <button class="panel-tab" id="atab-territories" onclick="switchAdminTab('territories')">🗺️ 陣地・クエスト編集</button>
+      <button class="panel-tab" id="atab-missions" onclick="switchAdminTab('missions')">⚡ ミッション管理</button>
+      <button class="panel-tab" id="atab-settings" onclick="switchAdminTab('settings')">🕒 公開設定・ルール</button>
+      <button class="panel-tab" id="atab-logs" onclick="switchAdminTab('logs')">📜 履歴ログ</button>
+    </div>
+
+    <div style="background:var(--surface); border:1px solid var(--border); border-top:none; border-radius:0 0 10px 10px; padding:1rem;">
+      <!-- Tab 1: 承認キュー -->
+      <div id="apane-claims">
+        <div id="adminClaimsList"></div>
+      </div>
+
+      <!-- Tab 2: 陣地・クエスト手動編集 -->
+      <div id="apane-territories" class="hidden">
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.8rem;">
+          <input id="tSearch" class="input" style="max-width:220px;" placeholder="市区町村名で検索..." oninput="renderTerritoriesTable()" />
+          <select id="tPref" class="select" style="max-width:150px;" onchange="renderTerritoriesTable()">
+            <option value="">全1都6県</option>
+            <option value="神奈川県">神奈川県</option>
+            <option value="東京都">東京都</option>
+            <option value="埼玉県">埼玉県</option>
+            <option value="千葉県">千葉県</option>
+            <option value="茨城県">茨城県</option>
+            <option value="栃木県">栃木県</option>
+            <option value="群馬県">群馬県</option>
+          </select>
+          <select id="tOwner" class="select" style="max-width:150px;" onchange="renderTerritoriesTable()">
+            <option value="">全所有状態</option>
+            <option value="A">チームA獲得済</option>
+            <option value="B">チームB獲得済</option>
+            <option value="NONE">未獲得のみ</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>都県 / 市区町村</th>
+                <th>面積</th>
+                <th>所要時間</th>
+                <th>難易度</th>
+                <th>所有チーム（手動変更）</th>
+                <th>クエスト編集</th>
+              </tr>
+            </thead>
+            <tbody id="territoriesTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab 3: ミッション管理 -->
+      <div id="apane-missions" class="hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">➕ 新規ミッションを作成・予約</div>
+            <form onsubmit="createMission(event)">
+              <div class="form-group">
+                <label>ミッションタイトル</label>
+                <input id="mTitle" class="input" required placeholder="例: 【ゲリラ】相模湾沿岸ボーナス" />
+              </div>
+              <div class="form-group">
+                <label>内容・達成条件</label>
+                <textarea id="mDesc" class="textarea" required placeholder="達成条件を具体的に入力"></textarea>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>発動時刻 (HH:MM)</label>
+                  <input id="mTrigger" class="input" type="time" value="15:00" required />
+                </div>
+                <div class="form-group">
+                  <label>終了時刻 (HH:MM)</label>
+                  <input id="mEnd" class="input" type="time" value="16:30" required />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>ボーナス面積 (km²)</label>
+                  <input id="mRewardArea" class="input" type="number" step="1" value="50" />
+                </div>
+                <div class="form-group">
+                  <label>初期ステータス</label>
+                  <select id="mStatus" class="select">
+                    <option value="scheduled">指定時刻に自動発動</option>
+                    <option value="active">今すぐ即時発動</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">⚡ ミッションを登録</button>
+            </form>
+          </div>
+          <div>
+            <div style="font-weight:700; margin-bottom:0.5rem;">登録済みミッション一覧</div>
+            <div id="adminMissionsList"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: 公開スケジュール & ルール設定 -->
+      <div id="apane-settings" class="hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">👁️ 相手チーム状況の公開スケジュール</div>
+            <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.6rem;">
+              指定時刻から指定分数だけ、参加者画面に相手チームの獲得陣地と総面積が公開されます。
+            </p>
+            <form onsubmit="addRevealSchedule(event)" style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+              <input id="rTime" class="input" type="time" value="13:00" style="width:110px;" required />
+              <input id="rDur" class="input" type="number" value="15" min="1" max="180" style="width:80px;" title="公開時間(分)" required />
+              <input id="rLabel" class="input" type="text" placeholder="ラベル（例: 午後公開）" style="flex:1; min-width:130px;" />
+              <button type="submit" class="btn btn-primary btn-sm">追加</button>
+            </form>
+            <div id="revealSchedulesList"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">⚙️ ゲーム基本設定・ボーナス手動調整</div>
+            <form onsubmit="saveSettings(event)">
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>開始時刻</label>
+                  <input id="sStartTime" class="input" type="time" />
+                </div>
+                <div class="form-group">
+                  <label>終了時刻</label>
+                  <input id="sEndTime" class="input" type="time" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>チームA名</label>
+                  <input id="sTeamAName" class="input" />
+                </div>
+                <div class="form-group">
+                  <label>チームB名</label>
+                  <input id="sTeamBName" class="input" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>チームA ボーナス面積 (km²)</label>
+                  <input id="sTeamABonus" class="input" type="number" step="0.1" />
+                </div>
+                <div class="form-group">
+                  <label>チームB ボーナス面積 (km²)</label>
+                  <input id="sTeamBBonus" class="input" type="number" step="0.1" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label>相手獲得済み陣地の奪取ルール</label>
+                <select id="sAllowSteal" class="select">
+                  <option value="0">先着制（先に獲得したチームのもの）</option>
+                  <option value="1">奪取可能（後からクリアすれば上書き可能）</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>全員向けアナウンスバナー（空欄で非表示）</label>
+                <input id="sAnnouncement" class="input" placeholder="例: 12:30に中間結果が公開されます！" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-block">💾 設定を保存・即時反映</button>
+            </form>
+            <hr style="border-color:var(--border); margin:1rem 0;" />
+            <button class="btn btn-danger btn-sm" onclick="resetGame()">⚠️ 陣地・申請データを初期化（リセット）</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 5: ログ -->
+      <div id="apane-logs" class="hidden">
+        <div id="adminLogsList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- クエスト編集モーダル -->
+  <div id="questModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3 id="qmHeader" style="margin-bottom:0.75rem;">クエスト編集</h3>
+      <form onsubmit="saveQuestModal(event)">
+        <input type="hidden" id="qmCode" />
+        <div class="grid-2">
+          <div class="form-group">
+            <label>難易度 (1〜5)</label>
+            <select id="qmDiff" class="select">
+              <option value="1">★1 入門</option>
+              <option value="2">★2 標準</option>
+              <option value="3">★3 中級</option>
+              <option value="4">★4 上級</option>
+              <option value="5">★5 超難関</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>所要時間 (分)</label>
+            <input id="qmTime" class="input" type="number" min="1" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>クエストタイトル</label>
+          <input id="qmTitle" class="input" />
+        </div>
+        <div class="form-group">
+          <label>クエスト内容</label>
+          <textarea id="qmDesc" class="textarea" style="min-height:100px;"></textarea>
+        </div>
+        <div style="display:flex; gap:0.5rem;">
+          <button type="submit" class="btn btn-primary btn-block">保存</button>
+          <button type="button" class="btn" onclick="closeQuestModal()">キャンセル</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 管理人ログインモーダル -->
+  <div id="adminLoginModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h2 style="font-size:1.15rem; margin-bottom:0.4rem;">🔐 管理人ログイン</h2>
+      <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.9rem;">
+        管理人パスワードを入力してください。（初期値: <code>admin1234</code> / <code>.env</code>で変更可能）
+      </p>
+      <form onsubmit="handleAdminLogin(event)">
+        <div class="form-group">
+          <label>パスワード</label>
+          <input id="adminPinInput" class="input" type="password" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">ログイン</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>

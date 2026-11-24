@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>関東1都6県 リアル陣取り合戦</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <!-- トップヘッダー＆スコアボード -->
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span>🗺️ 関東陣取り合戦</span>
+        <span id="gameStatusBadge" class="badge badge-waiting">待機中</span>
+        <span id="clockBadge" class="badge">--:-- / 終了 20:30</span>
+      </div>
+      <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+        <span id="revealBadge" class="badge badge-reveal-off">🔒 相手情報: 確認中</span>
+        <span id="playerBadge" class="badge" style="cursor:pointer;" onclick="openLoginModal()">未ログイン</span>
+        <a href="/analytics" class="btn btn-sm">📊 難易度グラフ</a>
+        <a href="/admin" class="btn btn-sm">⚙️ 管理人</a>
+      </div>
+    </div>
+
+    <div class="scoreboard">
+      <div class="team-card team-a" id="teamACard">
+        <div class="team-title">
+          <span id="teamAName">レッドチーム</span>
+          <span id="teamACount">0自治体</span>
+        </div>
+        <div class="team-score" id="teamAScore">0.00 km²</div>
+        <div class="team-sub" id="teamASub">陣地 0.00 + ボーナス 0.00</div>
+      </div>
+      <div class="team-card team-b" id="teamBCard">
+        <div class="team-title">
+          <span id="teamBName">ブルーチーム</span>
+          <span id="teamBCount">0自治体</span>
+        </div>
+        <div class="team-score" id="teamBScore">0.00 km²</div>
+        <div class="team-sub" id="teamBSub">陣地 0.00 + ボーナス 0.00</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 全体アナウンス＆発動中ミッションバナー -->
+  <div id="announcementBanner" class="announcement-banner hidden"></div>
+  <div id="missionBanner" class="mission-banner hidden" onclick="switchTab('missions')">
+    <span id="missionBannerText">⚡ ミッション発動中！</span>
+    <span class="badge" style="background:rgba(0,0,0,0.3); border:none; color:#fff;">詳細を見る →</span>
+  </div>
+
+  <!-- メインレイアウト（地図 + サイドパネル） -->
+  <main class="player-layout">
+    <div class="map-wrap">
+      <div class="map-controls">
+        <input id="searchInput" class="input" type="text" placeholder="市区町村を検索..." oninput="applyFilters()" />
+        <select id="prefFilter" class="select" onchange="applyFilters()">
+          <option value="">全1都6県</option>
+          <option value="神奈川県">神奈川県</option>
+          <option value="東京都">東京都</option>
+          <option value="埼玉県">埼玉県</option>
+          <option value="千葉県">千葉県</option>
+          <option value="茨城県">茨城県</option>
+          <option value="栃木県">栃木県</option>
+          <option value="群馬県">群馬県</option>
+        </select>
+        <select id="diffFilter" class="select" onchange="applyFilters()">
+          <option value="">全難易度</option>
+          <option value="1">★1 入門</option>
+          <option value="2">★2 標準</option>
+          <option value="3">★3 中級</option>
+          <option value="4">★4 上級</option>
+          <option value="5">★5 超難関</option>
+        </select>
+        <button class="btn btn-sm" onclick="locateMe()" title="現在地を表示">📍 現在地</button>
+        <button class="btn btn-sm" onclick="focusStart()" title="たまプラーザ駅へ戻る">🚉 スタート</button>
+      </div>
+      <div id="map"></div>
+    </div>
+
+    <aside class="side-panel">
+      <div class="panel-tabs">
+        <button class="panel-tab active" id="tab-detail" onclick="switchTab('detail')">📍 選択エリア</button>
+        <button class="panel-tab" id="tab-missions" onclick="switchTab('missions')">⚡ ミッション</button>
+        <button class="panel-tab" id="tab-claims" onclick="switchTab('claims')">📋 申請履歴</button>
+        <button class="panel-tab" id="tab-list" onclick="switchTab('list')">🔎 一覧</button>
+      </div>
+
+      <!-- タブ1: 市区町村詳細 & クエストクリア申請 -->
+      <div class="panel-body" id="pane-detail">
+        <div id="noSelectionMsg" class="card">
+          <div class="card-title">地図から市区町村をタップ</div>
+          <p style="font-size:0.84rem; color:var(--text-muted);">
+            関東1都6県（全346市区町村）のいずれかをクリック/タップすると、面積・たまプラーザ駅からの所要時間・クエスト内容が表示され、クリア申請を送れます。
+          </p>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem;">
+            🚉 スタート地: たまプラーザ駅（08:30開始〜20:30終了）
+          </p>
+        </div>
+
+        <div id="muniDetailCard" class="hidden">
+          <div class="card">
+            <div class="card-title">
+              <span id="dName">-</span>
+              <span id="dOwnerBadge" class="badge">未獲得</span>
+            </div>
+            <div style="font-size:0.8rem; color:var(--text-muted);" id="dPref">-</div>
+
+            <div class="meta-grid">
+              <div class="meta-box">
+                <div class="lbl">獲得面積</div>
+                <div class="val" id="dArea">- km²</div>
+              </div>
+              <div class="meta-box">
+                <div class="lbl">たまプラーザ駅から</div>
+                <div class="val" id="dTime">- 分</div>
+              </div>
+              <div class="meta-box">
+                <div class="lbl">クエスト難易度</div>
+                <div class="val stars" id="dDiff">★★</div>
+              </div>
+              <div class="meta-box">
+                <div class="lbl">面積効率</div>
+                <div class="val" id="dEff">- km²/分</div>
+              </div>
+            </div>
+
+            <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.6rem;" id="dTransitSummary"></div>
+
+            <div style="background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:0.7rem; margin-bottom:0.75rem;">
+              <div style="font-size:0.76rem; color:var(--accent); font-weight:700; margin-bottom:0.25rem;" id="dQuestTitle">クエスト</div>
+              <div style="font-size:0.88rem;" id="dQuestDesc">-</div>
+            </div>
+
+            <form id="claimForm" onsubmit="submitClaim(event)">
+              <div class="form-group">
+                <label>報告コメント（任意）</label>
+                <textarea id="claimComment" class="textarea" placeholder="例: 駅前モニュメント前で3人全員で撮影しました！"></textarea>
+              </div>
+              <div class="form-group">
+                <label>証拠写真（任意・スマホカメラ対応）</label>
+                <input id="claimPhoto" class="input" type="file" accept="image/*" />
+              </div>
+              <button type="submit" id="claimSubmitBtn" class="btn btn-primary btn-block">🚩 クエストクリア申請を送る</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- タブ2: ミッション一覧 -->
+      <div class="panel-body hidden" id="pane-missions">
+        <div id="missionsList"></div>
+      </div>
+
+      <!-- タブ3: 自チーム申請履歴 -->
+      <div class="panel-body hidden" id="pane-claims">
+        <div id="claimsList"></div>
+      </div>
+
+      <!-- タブ4: 市区町村検索一覧 -->
+      <div class="panel-body hidden" id="pane-list">
+        <div id="muniList"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- チームログインモーダル -->
+  <div id="loginModal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h2 style="font-size:1.15rem; margin-bottom:0.35rem;">🚩 陣取り合戦 チームログイン</h2>
+      <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.9rem;">
+        所属チームと名前、チームPINを入力してください。（初期PIN: チームA=1111 / チームB=2222）
+      </p>
+      <form onsubmit="handleLogin(event)">
+        <div class="form-group">
+          <label>所属チーム</label>
+          <select id="loginTeam" class="select">
+            <option value="A">レッドチーム（Team A）</option>
+            <option value="B">ブルーチーム（Team B）</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>あなたの名前</label>
+          <input id="loginName" class="input" type="text" required placeholder="例: たろう" />
+        </div>
+        <div class="form-group">
+          <label>チームPIN</label>
+          <input id="loginPin" class="input" type="password" required placeholder="4桁PIN" />
+        </div>
+        <div style="display:flex; gap:0.5rem;">
+          <button type="submit" class="btn btn-primary btn-block">参加する</button>
+          <button type="button" class="btn" onclick="closeLoginModal()">観戦のみ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/js/player.js"></script>
+</body>
+</html>
