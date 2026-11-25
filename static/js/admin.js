@@ -378,7 +378,7 @@ async function deleteRevealSchedule(id) {
 
 function renderSettingsForm() {
   const s = stateData.settings;
-  document.getElementById("sStartTime").value = s.start_time || "08:30";
+  document.getElementById("sStartTime").value = s.start_time || "09:00";
   document.getElementById("sEndTime").value = s.end_time || "20:30";
   document.getElementById("sTeamAName").value = s.team_a_name || "";
   document.getElementById("sTeamBName").value = s.team_b_name || "";

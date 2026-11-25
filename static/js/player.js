@@ -2,11 +2,21 @@
 
 let map;
 let geoLayer;
+let railLayer = null;
+let stationLayer = null;
+let showRailways = true;
 let userMarker = null;
 let gameState = null;
 let muniByCode = {};
 let selectedCode = null;
 let geojsonCache = null;
+
+const RAIL_STYLES = {
+  jr: { color: "#22c55e", weight: 2.5, opacity: 0.9 },
+  subway: { color: "#38bdf8", weight: 2.2, opacity: 0.9, dashArray: "6, 4" },
+  major_private: { color: "#f59e0b", weight: 2.2, opacity: 0.9 },
+  other_private: { color: "#c084fc", weight: 1.8, opacity: 0.85, dashArray: "2, 4" },
+};
 
 // ローカルストレージからログイン情報復元
 let viewerTeam = localStorage.getItem("jintori_team") || "";
@@ -44,7 +54,71 @@ function initMap() {
   });
   L.marker(TAMA_PLAZA, { icon: startIcon, zIndexOffset: 1000 })
     .addTo(map)
-    .bindPopup("<b>スタート地: たまプラーザ駅</b><br>ゲーム時間: 08:30〜20:30");
+    .bindPopup("<b>スタート地: たまプラーザ駅</b><br>ゲーム時間: 09:00〜20:30");
+
+  // 鉄道・駅レイヤー専用のペインを作成（市区町村ポリゴンの上、かつクリック透過で操作を邪魔しない）
+  map.createPane("railPane");
+  map.getPane("railPane").style.zIndex = 450;
+  map.getPane("railPane").style.pointerEvents = "none";
+
+  map.createPane("stationPane");
+  map.getPane("stationPane").style.zIndex = 460;
+  map.getPane("stationPane").style.pointerEvents = "none";
+}
+
+async function loadRailwaysAndStations() {
+  try {
+    const [rwRes, stRes] = await Promise.all([fetch("/api/railways"), fetch("/api/stations")]);
+    if (rwRes.ok) {
+      const rwData = await rwRes.json();
+      const canvasRenderer = L.canvas({ pane: "railPane" });
+      railLayer = L.geoJSON(rwData, {
+        pane: "railPane",
+        renderer: canvasRenderer,
+        interactive: false,
+        style: (feat) => RAIL_STYLES[feat.properties.category] || RAIL_STYLES.other_private,
+      });
+      if (showRailways) railLayer.addTo(map);
+    }
+    if (stRes.ok) {
+      const stData = await stRes.json();
+      const stRenderer = L.canvas({ pane: "stationPane" });
+      const markers = stData.map(([lat, lon, cat]) => {
+        const stStyle = RAIL_STYLES[cat] || RAIL_STYLES.other_private;
+        return L.circleMarker([lat, lon], {
+          pane: "stationPane",
+          renderer: stRenderer,
+          interactive: false,
+          radius: 2.6,
+          color: "#0f172a",
+          weight: 1,
+          fillColor: stStyle.color,
+          fillOpacity: 0.95,
+        });
+      });
+      stationLayer = L.layerGroup(markers);
+      if (showRailways) stationLayer.addTo(map);
+    }
+  } catch (e) {
+    console.warn("鉄道・駅データの読み込みをスキップ:", e);
+  }
+}
+
+function toggleRailways() {
+  showRailways = !showRailways;
+  const btn = document.getElementById("railToggleBtn");
+  const leg = document.getElementById("railLegend");
+  if (showRailways) {
+    if (railLayer) railLayer.addTo(map);
+    if (stationLayer) stationLayer.addTo(map);
+    btn.textContent = "🚃 路線・駅 ON";
+    leg.classList.remove("hidden");
+  } else {
+    if (railLayer) map.removeLayer(railLayer);
+    if (stationLayer) map.removeLayer(stationLayer);
+    btn.textContent = "🚃 路線・駅 OFF";
+    leg.classList.add("hidden");
+  }
 }
 
 function getPolygonStyle(code) {
@@ -506,6 +580,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   initMap();
   await fetchState();
   await loadGeoJSON();
+  loadRailwaysAndStations();
   connectSSE();
   if (!viewerTeam) {
     openLoginModal();

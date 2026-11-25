@@ -288,6 +288,52 @@ button, input, select, textarea {
 
 /* Map Floating Controls */
 .map-wrap { position: relative; height: 100%; }
+.rail-legend {
+  position: absolute;
+  bottom: 24px;
+  left: 10px;
+  z-index: 600;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.74rem;
+  color: var(--text);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+.rail-legend-title {
+  font-weight: 700;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-bottom: 0.28rem;
+}
+.rail-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  line-height: 1.55;
+}
+.rail-line {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 3px solid #fff;
+}
+.rail-jr { border-top-color: #22c55e; }
+.rail-subway { border-top: 3px dashed #38bdf8; }
+.rail-major { border-top-color: #f59e0b; }
+.rail-other { border-top: 2.5px dotted #c084fc; }
+.rail-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 1.5px solid #0f172a;
+  margin-left: 7px;
+  margin-right: 7px;
+}
 .map-controls {
   position: absolute;
   top: 10px;

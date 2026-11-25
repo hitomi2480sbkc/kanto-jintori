@@ -251,6 +251,22 @@ async def get_geojson():
     return FileResponse(gj_path, media_type="application/geo+json")
 
 
+@app.get("/api/railways")
+async def get_railways():
+    rw_path = DATA_DIR / "kanto_railways.geojson"
+    if not rw_path.exists():
+        raise HTTPException(status_code=404, detail="鉄道路線データが見つかりません")
+    return FileResponse(rw_path, media_type="application/geo+json")
+
+
+@app.get("/api/stations")
+async def get_stations():
+    st_path = DATA_DIR / "kanto_stations.json"
+    if not st_path.exists():
+        raise HTTPException(status_code=404, detail="駅データが見つかりません")
+    return FileResponse(st_path, media_type="application/json")
+
+
 @app.get("/api/events")
 async def sse_events(request: Request):
     q = broadcaster.subscribe()

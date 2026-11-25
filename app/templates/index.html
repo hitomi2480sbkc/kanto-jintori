@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
@@ -7,6 +8,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="/static/css/style.css" />
 </head>
+
 <body>
   <!-- トップヘッダー＆スコアボード -->
   <header class="topbar">
@@ -74,8 +76,17 @@
           <option value="4">★4 上級</option>
           <option value="5">★5 超難関</option>
         </select>
+        <button class="btn btn-sm" id="railToggleBtn" onclick="toggleRailways()" title="鉄道路線と駅の表示切替">🚃 路線・駅 ON</button>
         <button class="btn btn-sm" onclick="locateMe()" title="現在地を表示">📍 現在地</button>
         <button class="btn btn-sm" onclick="focusStart()" title="たまプラーザ駅へ戻る">🚉 スタート</button>
+      </div>
+      <div id="railLegend" class="rail-legend">
+        <div class="rail-legend-title">鉄道路線・駅</div>
+        <div class="rail-legend-item"><span class="rail-line rail-jr"></span>JR</div>
+        <div class="rail-legend-item"><span class="rail-line rail-subway"></span>地下鉄</div>
+        <div class="rail-legend-item"><span class="rail-line rail-major"></span>大手私鉄</div>
+        <div class="rail-legend-item"><span class="rail-line rail-other"></span>その他私鉄</div>
+        <div class="rail-legend-item"><span class="rail-dot"></span>駅</div>
       </div>
       <div id="map"></div>
     </div>
@@ -96,7 +107,7 @@
             関東1都6県（全346市区町村）のいずれかをクリック/タップすると、面積・たまプラーザ駅からの所要時間・クエスト内容が表示され、クリア申請を送れます。
           </p>
           <p style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem;">
-            🚉 スタート地: たまプラーザ駅（08:30開始〜20:30終了）
+            🚉 スタート地: たまプラーザ駅（09:00開始〜20:30終了）
           </p>
         </div>
 
@@ -129,8 +140,10 @@
 
             <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:0.6rem;" id="dTransitSummary"></div>
 
-            <div style="background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:0.7rem; margin-bottom:0.75rem;">
-              <div style="font-size:0.76rem; color:var(--accent); font-weight:700; margin-bottom:0.25rem;" id="dQuestTitle">クエスト</div>
+            <div
+              style="background:#0f172a; border:1px solid var(--border); border-radius:8px; padding:0.7rem; margin-bottom:0.75rem;">
+              <div style="font-size:0.76rem; color:var(--accent); font-weight:700; margin-bottom:0.25rem;"
+                id="dQuestTitle">クエスト</div>
               <div style="font-size:0.88rem;" id="dQuestDesc">-</div>
             </div>
 
@@ -202,4 +215,5 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/static/js/player.js"></script>
 </body>
+
 </html>

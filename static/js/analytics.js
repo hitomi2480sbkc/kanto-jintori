@@ -107,7 +107,7 @@ function updateScatter() {
         x: {
           title: {
             display: true,
-            text: "たまプラーザ駅（土曜8:30発）からの公共交通機関 所要時間（分）",
+            text: "たまプラーザ駅（土曜9:00発）からの公共交通機関 所要時間（分）",
             color: "#cbd5e1",
           },
           ticks: { color: "#94a3b8" },

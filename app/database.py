@@ -201,7 +201,7 @@ def init_db():
     default_settings = {
         "game_title": "関東1都6県 リアル陣取り合戦",
         "game_status": "waiting",
-        "start_time": "08:30",
+        "start_time": "09:00",
         "end_time": "20:30",
         "start_location": "たまプラーザ駅",
         "team_a_name": "レッドチーム",
