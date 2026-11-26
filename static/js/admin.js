@@ -379,13 +379,48 @@ async function deleteRevealSchedule(id) {
 function renderSettingsForm() {
   const s = stateData.settings;
   document.getElementById("sStartTime").value = s.start_time || "09:00";
-  document.getElementById("sEndTime").value = s.end_time || "20:30";
+  document.getElementById("sEndTime").value = s.end_time || "21:00";
   document.getElementById("sTeamAName").value = s.team_a_name || "";
   document.getElementById("sTeamBName").value = s.team_b_name || "";
   document.getElementById("sTeamABonus").value = s.team_a_bonus_area || "0";
   document.getElementById("sTeamBBonus").value = s.team_b_bonus_area || "0";
   document.getElementById("sAllowSteal").value = s.allow_steal || "0";
   document.getElementById("sAnnouncement").value = s.announcement || "";
+  document.getElementById("sDiscordAdminUrl").value = s.discord_admin_webhook_url || "";
+  document.getElementById("sDiscordPlayerUrl").value = s.discord_player_webhook_url || "";
+  document.getElementById("sAppBaseUrl").value = s.app_base_url || window.location.origin;
+}
+
+async function saveDiscordSettings(e) {
+  e.preventDefault();
+  const payload = {
+    discord_admin_webhook_url: document.getElementById("sDiscordAdminUrl").value.trim(),
+    discord_player_webhook_url: document.getElementById("sDiscordPlayerUrl").value.trim(),
+    app_base_url: document.getElementById("sAppBaseUrl").value.trim(),
+  };
+  const res = await fetch("/api/admin/settings", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    showToast("Discord Webhook設定を保存しました！");
+    await refreshAll();
+  }
+}
+
+async function testDiscord(target) {
+  const res = await fetch("/api/admin/discord/test", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ target }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showToast("テスト送信エラー: " + (data.detail || "失敗"));
+    return;
+  }
+  showToast(`✅ Discord (${target === "admin" ? "管理人ch" : "プレイヤーch"}) へテスト送信しました！`);
 }
 
 async function saveSettings(e) {
@@ -429,6 +464,22 @@ async function setRevealOverride(mode) {
   });
   showToast("相手チーム公開モードを変更しました");
   await refreshAll();
+}
+
+async function publishFinalResults() {
+  if (!confirm("最終スコアと全陣地をプレイヤー画面へ公開し、Discordのプレイヤーチャンネルへ最終結果を送信します。よろしいですか？")) {
+    return;
+  }
+  const res = await fetch("/api/admin/publish-final-results", {
+    method: "POST",
+    headers: adminHeaders(),
+  });
+  if (res.ok) {
+    showToast("🏆 最終結果を公開＆Discord送信しました！");
+    await refreshAll();
+  } else {
+    showToast("最終結果の公開に失敗しました");
+  }
 }
 
 async function resetGame() {

@@ -68,3 +68,10 @@ class SettingsUpdate(BaseModel):
     allow_steal: Optional[str] = None
     manual_reveal_override: Optional[str] = None
     announcement: Optional[str] = None
+    discord_admin_webhook_url: Optional[str] = None
+    discord_player_webhook_url: Optional[str] = None
+    app_base_url: Optional[str] = None
+
+
+class DiscordTestRequest(BaseModel):
+    target: str  # "admin" | "player"

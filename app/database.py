@@ -202,7 +202,8 @@ def init_db():
         "game_title": "関東1都6県 リアル陣取り合戦",
         "game_status": "waiting",
         "start_time": "09:00",
-        "end_time": "20:30",
+        "end_time": "21:00",
+        "final_result_published": "0",
         "start_location": "たまプラーザ駅",
         "team_a_name": "レッドチーム",
         "team_a_color": "#ef4444",
@@ -215,6 +216,9 @@ def init_db():
         "allow_steal": "0",
         "manual_reveal_override": "auto",
         "announcement": "",
+        "discord_admin_webhook_url": "",
+        "discord_player_webhook_url": "",
+        "app_base_url": "",
     }
     for k, v in default_settings.items():
         conn.execute(
@@ -265,7 +269,6 @@ def init_db():
             ("14:30", 15, "第3回 午後の戦況公開", 1),
             ("16:30", 15, "第4回 終盤前の中間公開", 1),
             ("18:30", 15, "第5回 ラストスパート公開", 1),
-            ("20:30", 120, "ゲーム終了・最終結果公開", 1),
         ]
         conn.executemany(
             "INSERT INTO reveal_schedules (reveal_time, duration_minutes, label, enabled) VALUES (?, ?, ?, ?)",
@@ -371,6 +374,8 @@ def compute_reveal_state(conn: DBConnection, settings: dict[str, str]) -> dict:
         elif start_m > now_min and next_window is None:
             next_window = s
 
+    final_published = settings.get("final_result_published", "0") == "1"
+
     if override == "force_show":
         is_revealed = True
         reason = "管理人による手動公開中"
@@ -378,8 +383,12 @@ def compute_reveal_state(conn: DBConnection, settings: dict[str, str]) -> dict:
         is_revealed = False
         reason = "管理人による手動非公開中"
     elif game_status == "finished":
-        is_revealed = True
-        reason = "ゲーム終了のため全公開"
+        if final_published:
+            is_revealed = True
+            reason = "🏆 最終結果公開中"
+        else:
+            is_revealed = False
+            reason = "ゲーム終了・最終結果集計中（管理人の発表待ち）"
     elif active_window is not None:
         is_revealed = True
         reason = f"{active_window['label'] or active_window['reveal_time']}（残り約{active_window['remaining_minutes']}分）"

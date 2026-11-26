@@ -54,7 +54,7 @@ function initMap() {
   });
   L.marker(TAMA_PLAZA, { icon: startIcon, zIndexOffset: 1000 })
     .addTo(map)
-    .bindPopup("<b>スタート地: たまプラーザ駅</b><br>ゲーム時間: 09:00〜20:30");
+    .bindPopup("<b>スタート地: たまプラーザ駅</b><br>ゲーム時間: 09:00〜21:00");
 
   // 鉄道・駅レイヤー専用のペインを作成（市区町村ポリゴンの上、かつクリック透過で操作を邪魔しない）
   map.createPane("railPane");
@@ -561,8 +561,8 @@ function connectSSE() {
       } else if (msg.type === "reveal_changed") {
         showToast(`👁️ ${msg.payload.message}`);
         fetchState();
-      } else if (msg.type === "game_finished") {
-        showToast(`🏁 ${msg.payload.message}`);
+      } else if (msg.type === "game_finished" || msg.type === "final_results_published") {
+        showToast(`${msg.payload.message}`);
         fetchState();
       } else if (msg.type === "state_updated") {
         fetchState();

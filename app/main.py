@@ -38,8 +38,18 @@ from app.database import (
     parse_hhmm,
     update_setting,
 )
+from app.discord_notify import (
+    notify_admin_new_claim,
+    notify_players_final_results_async,
+    notify_players_game_ended_tallying,
+    notify_players_mission_activated,
+    notify_players_reveal_opened,
+    resolve_webhook_url,
+    send_webhook_async,
+)
 from app.models import (
     ClaimReviewRequest,
+    DiscordTestRequest,
     LoginRequest,
     MissionCreate,
     MissionUpdate,
@@ -103,6 +113,22 @@ class EventBroadcaster:
 broadcaster = EventBroadcaster()
 
 
+def compute_team_totals(conn, settings: dict[str, str]) -> tuple[float, int, float, int]:
+    """両チームの総面積（ボーナス込み）と獲得自治体数を集計する。"""
+    rows = conn.fetchall_dicts("SELECT owner_team, area_km2 FROM municipalities WHERE owner_team IN ('A', 'B')")
+    a_area, a_cnt, b_area, b_cnt = 0.0, 0, 0.0, 0
+    for r in rows:
+        if r["owner_team"] == "A":
+            a_area += float(r["area_km2"])
+            a_cnt += 1
+        elif r["owner_team"] == "B":
+            b_area += float(r["area_km2"])
+            b_cnt += 1
+    a_area += float(settings.get("team_a_bonus_area", "0") or 0)
+    b_area += float(settings.get("team_b_bonus_area", "0") or 0)
+    return round(a_area, 2), a_cnt, round(b_area, 2), b_cnt
+
+
 async def scheduler_loop():
     """10秒ごとに時刻を確認し、指定時刻ミッション自動発動・公開状態切替・終了時刻を通知する。"""
     last_reveal_flag: Optional[bool] = None
@@ -114,16 +140,17 @@ async def scheduler_loop():
             now_min = now.hour * 60 + now.minute
             changed = False
 
-            # 1. ゲーム稼働中なら、終了時刻で自動終了
+            # 1. ゲーム稼働中なら、終了時刻で自動終了（最終スコアは管理人の許可まで非公開のまま）
             if settings.get("game_status") == "running":
-                end_m = parse_hhmm(settings.get("end_time", "20:30"))
+                end_m = parse_hhmm(settings.get("end_time", "21:00"))
                 if end_m > 0 and now_min >= end_m:
                     update_setting(conn, "game_status", "finished")
-                    add_log(conn, "game", f"制限時間（{settings.get('end_time')}）に達したためゲーム終了！", "scheduler")
+                    add_log(conn, "game", f"制限時間（{settings.get('end_time')}）に達したためゲーム終了（最終結果集計待ち）", "scheduler")
                     conn.commit()
+                    notify_players_game_ended_tallying(settings, settings.get("end_time", "21:00"))
                     await broadcaster.broadcast(
                         "game_finished",
-                        {"message": f"制限時間（{settings.get('end_time')}）到達！その場でゲーム終了です！"},
+                        {"message": f"制限時間（{settings.get('end_time')}）到達！最終結果集計中です。管理人の発表をお待ちください！"},
                     )
                     changed = True
 
@@ -141,6 +168,14 @@ async def scheduler_loop():
                             )
                             add_log(conn, "mission", f"ミッション自動発動: {m['title']}", "scheduler")
                             conn.commit()
+                            notify_players_mission_activated(
+                                settings,
+                                m["title"],
+                                m["description"],
+                                m["trigger_time"],
+                                m["end_time"],
+                                m["reward_text"],
+                            )
                             await broadcaster.broadcast(
                                 "mission_activated",
                                 {"id": m["id"], "title": m["title"], "description": m["description"]},
@@ -162,6 +197,9 @@ async def scheduler_loop():
                 )
                 add_log(conn, "reveal", msg, "scheduler")
                 conn.commit()
+                if reveal["is_revealed"]:
+                    a_area, a_cnt, b_area, b_cnt = compute_team_totals(conn, settings)
+                    notify_players_reveal_opened(settings, reveal["reason"], a_area, a_cnt, b_area, b_cnt)
                 await broadcaster.broadcast("reveal_changed", {"is_revealed": reveal["is_revealed"], "message": msg})
                 changed = True
             last_reveal_flag = reveal["is_revealed"]
@@ -378,9 +416,15 @@ async def get_game_state(
     api_measured = sum(1 for r in rows if r["transit_source"] == "google_maps_api")
     conn.close()
 
+    # 参加者には機密のDiscord Webhook URLを返さない
+    safe_settings = dict(settings)
+    if not is_admin:
+        safe_settings.pop("discord_admin_webhook_url", None)
+        safe_settings.pop("discord_player_webhook_url", None)
+
     return {
         "server_time_jst": now_jst_iso(),
-        "settings": settings,
+        "settings": safe_settings,
         "reveal": reveal,
         "scores": scores,
         "missions": missions,
@@ -447,6 +491,16 @@ async def submit_claim(
     )
     conn.commit()
     conn.close()
+
+    # ゲームマスター向けDiscordチャンネルへ通知（証拠写真付き）
+    notify_admin_new_claim(
+        settings,
+        team,
+        player_name.strip() or f"チーム{team}",
+        muni,
+        comment.strip(),
+        photo_url,
+    )
 
     await broadcaster.broadcast(
         "new_claim",
@@ -591,15 +645,58 @@ async def admin_update_settings(
 ):
     verify_admin(x_admin_token)
     conn = get_conn()
+    before_settings = get_settings(conn)
+    before_revealed = compute_reveal_state(conn, before_settings)["is_revealed"]
+
     data = req.model_dump(exclude_none=True)
     for k, v in data.items():
         update_setting(conn, k, str(v))
     add_log(conn, "settings", f"ゲーム設定を更新: {', '.join(data.keys())}", "admin")
     conn.commit()
+
+    after_settings = get_settings(conn)
+    after_reveal = compute_reveal_state(conn, after_settings)
+    if not before_revealed and after_reveal["is_revealed"]:
+        a_area, a_cnt, b_area, b_cnt = compute_team_totals(conn, after_settings)
+        notify_players_reveal_opened(after_settings, after_reveal["reason"], a_area, a_cnt, b_area, b_cnt)
+
     conn.close()
 
     await broadcaster.broadcast("state_updated", {"reason": "settings_updated"})
     return {"ok": True}
+
+
+@app.post("/api/admin/discord/test")
+async def test_discord_webhook(
+    req: DiscordTestRequest,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verify_admin(x_admin_token)
+    conn = get_conn()
+    settings = get_settings(conn)
+    conn.close()
+
+    if req.target == "admin":
+        url = resolve_webhook_url(settings, "discord_admin_webhook_url", "DISCORD_ADMIN_WEBHOOK_URL")
+        embed = {
+            "title": "🔔 管理人チャンネル 通知テスト成功！",
+            "description": "クエストクリア申請が届くと、このチャンネルに写真付きで通知されます。",
+            "color": 0xEF4444,
+        }
+    elif req.target == "player":
+        url = resolve_webhook_url(settings, "discord_player_webhook_url", "DISCORD_PLAYER_WEBHOOK_URL")
+        embed = {
+            "title": "🔔 プレイヤーチャンネル 通知テスト成功！",
+            "description": "ミッション発動・相手チームの戦況公開時に、このチャンネルへ自動通知されます。",
+            "color": 0x38BDF8,
+        }
+    else:
+        raise HTTPException(status_code=400, detail="target は admin または player を指定してください")
+
+    ok, msg = await send_webhook_async(url, embed=embed)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg}
 
 
 @app.post("/api/admin/missions")
@@ -631,10 +728,13 @@ async def create_mission(
         ),
     )
     add_log(conn, "mission", f"ミッション作成: {req.title} ({req.trigger_time}〜{req.end_time})", "admin")
+    settings = get_settings(conn)
     conn.commit()
     conn.close()
 
     if req.status == "active":
+        reward_txt = req.reward_text or (f"ボーナス面積 +{req.reward_area_km2:g} km²" if req.reward_area_km2 else "")
+        notify_players_mission_activated(settings, req.title, req.description, req.trigger_time, req.end_time, reward_txt)
         await broadcaster.broadcast("mission_activated", {"id": mid, "title": req.title, "description": req.description})
     await broadcaster.broadcast("state_updated", {"reason": "mission_created"})
     return {"ok": True, "id": mid}
@@ -672,6 +772,7 @@ async def update_mission(
                 "admin",
             )
 
+    settings = get_settings(conn)
     if data:
         sets = ", ".join(f"{k} = ?" for k in data.keys())
         conn.execute(f"UPDATE missions SET {sets} WHERE id = ?", tuple([*data.values(), mission_id]))
@@ -680,6 +781,14 @@ async def update_mission(
     conn.close()
 
     if just_activated:
+        notify_players_mission_activated(
+            settings,
+            data.get("title", m["title"]),
+            data.get("description", m["description"]),
+            data.get("trigger_time", m["trigger_time"]),
+            data.get("end_time", m["end_time"]),
+            data.get("reward_text", m["reward_text"]),
+        )
         await broadcaster.broadcast(
             "mission_activated",
             {"id": mission_id, "title": data.get("title", m["title"]), "description": data.get("description", m["description"])},
@@ -728,6 +837,41 @@ async def delete_reveal_schedule(schedule_id: int, x_admin_token: Optional[str] 
     return {"ok": True}
 
 
+@app.post("/api/admin/publish-final-results")
+async def publish_final_results(x_admin_token: Optional[str] = Header(default=None)):
+    """管理人の許可により、最終スコア・全陣地を公開しDiscordプレイヤーchへ最終結果を送信する。"""
+    verify_admin(x_admin_token)
+    conn = get_conn()
+    update_setting(conn, "game_status", "finished")
+    update_setting(conn, "final_result_published", "1")
+    settings = get_settings(conn)
+    a_area, a_cnt, b_area, b_cnt = compute_team_totals(conn, settings)
+    add_log(
+        conn,
+        "final_results",
+        f"管理人が最終結果を発表！ A: {a_area}km²({a_cnt}) vs B: {b_area}km²({b_cnt})",
+        "admin",
+    )
+    conn.commit()
+    conn.close()
+
+    discord_ok, discord_msg = await notify_players_final_results_async(
+        settings, a_area, a_cnt, b_area, b_cnt
+    )
+    await broadcaster.broadcast(
+        "final_results_published",
+        {"message": "🏆 最終結果が発表されました！全陣地と最終スコアを確認してください！"},
+    )
+    await broadcaster.broadcast("state_updated", {"reason": "final_results_published"})
+    return {
+        "ok": True,
+        "team_a_area": a_area,
+        "team_b_area": b_area,
+        "discord_sent": discord_ok,
+        "discord_message": discord_msg,
+    }
+
+
 @app.post("/api/admin/reset-game")
 async def reset_game(x_admin_token: Optional[str] = Header(default=None)):
     """陣地・申請・ボーナス面積をすべて初期状態にリセット（クエスト定義は維持）"""
@@ -739,6 +883,7 @@ async def reset_game(x_admin_token: Optional[str] = Header(default=None)):
     update_setting(conn, "team_a_bonus_area", "0")
     update_setting(conn, "team_b_bonus_area", "0")
     update_setting(conn, "game_status", "waiting")
+    update_setting(conn, "final_result_published", "0")
     update_setting(conn, "manual_reveal_override", "auto")
     add_log(conn, "reset", "管理人がゲームデータをリセットしました", "admin")
     conn.commit()

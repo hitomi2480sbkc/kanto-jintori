@@ -53,6 +53,9 @@
           <button class="btn btn-sm" onclick="setRevealOverride('auto')">🕒 自動公開</button>
           <button class="btn btn-sm" onclick="setRevealOverride('force_hide')">🔒 強制非公開</button>
         </div>
+        <div style="margin-top:0.4rem;">
+          <button class="btn btn-sm btn-warning btn-block" id="publishFinalBtn" onclick="publishFinalResults()">🏆 最終結果を公開＆Discord送信</button>
+        </div>
       </div>
     </div>
 
@@ -222,6 +225,33 @@
             <hr style="border-color:var(--border); margin:1rem 0;" />
             <button class="btn btn-danger btn-sm" onclick="resetGame()">⚠️ 陣地・申請データを初期化（リセット）</button>
           </div>
+        </div>
+
+        <!-- Discord Webhook 通知設定 -->
+        <div class="card" style="margin-top:1rem;">
+          <div class="card-title">🤖 Discord Webhook 自動通知設定</div>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.75rem;">
+            Discordチャンネルの「チャンネル編集 → 連携サービス → ウェブフック → 新しいウェブフック」でURLをコピーして貼り付けてください。
+          </p>
+          <form onsubmit="saveDiscordSettings(event)">
+            <div class="form-group">
+              <label>ゲームマスター（管理人）向け Webhook URL（クリア申請が届いた時に写真付き通知）</label>
+              <input id="sDiscordAdminUrl" class="input" type="url" placeholder="https://discord.com/api/webhooks/..." />
+            </div>
+            <div class="form-group">
+              <label>プレイヤー向け Webhook URL（ミッション発動・相手チーム戦況公開時に通知）</label>
+              <input id="sDiscordPlayerUrl" class="input" type="url" placeholder="https://discord.com/api/webhooks/..." />
+            </div>
+            <div class="form-group">
+              <label>公開サイトURL（通知内にリンクボタンを貼る場合・任意）</label>
+              <input id="sAppBaseUrl" class="input" type="url" placeholder="例: https://kanto-jintori.onrender.com" />
+            </div>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+              <button type="submit" class="btn btn-primary">💾 Discord設定を保存</button>
+              <button type="button" class="btn btn-sm" onclick="testDiscord('admin')">🔔 管理人chへテスト送信</button>
+              <button type="button" class="btn btn-sm" onclick="testDiscord('player')">🔔 プレイヤーchへテスト送信</button>
+            </div>
+          </form>
         </div>
       </div>
 
