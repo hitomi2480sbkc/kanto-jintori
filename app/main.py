@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps
@@ -39,6 +39,8 @@ from app.database import (
     update_setting,
 )
 from app.discord_notify import (
+    HEX_COLOR_RE,
+    normalize_hex_color,
     notify_admin_new_claim,
     notify_players_final_results_async,
     notify_players_game_ended_tallying,
@@ -175,6 +177,10 @@ async def scheduler_loop():
                                 m["trigger_time"],
                                 m["end_time"],
                                 m["reward_text"],
+                                mission_id=m["id"],
+                                video_filename=m.get("video_filename", ""),
+                                video_mime=m.get("video_mime", ""),
+                                video_data_b64=m.get("video_data_b64", ""),
                             )
                             await broadcaster.broadcast(
                                 "mission_activated",
@@ -392,11 +398,16 @@ async def get_game_state(
         },
     }
 
+    mission_cols = (
+        "id, title, description, trigger_time, end_time, reward_area_km2, reward_text, "
+        "status, winner_team, activated_at, created_at, video_filename, video_mime, "
+        "CASE WHEN COALESCE(video_data_b64, '') <> '' THEN 1 ELSE 0 END AS has_video"
+    )
     if is_admin:
-        missions = conn.fetchall_dicts("SELECT * FROM missions ORDER BY trigger_time ASC, id ASC")
+        missions = conn.fetchall_dicts(f"SELECT {mission_cols} FROM missions ORDER BY trigger_time ASC, id ASC")
     else:
         missions = conn.fetchall_dicts(
-            "SELECT * FROM missions WHERE status IN ('active', 'completed') ORDER BY trigger_time ASC, id ASC"
+            f"SELECT {mission_cols} FROM missions WHERE status IN ('active', 'completed') ORDER BY trigger_time ASC, id ASC"
         )
 
     my_claims = []
@@ -649,6 +660,17 @@ async def admin_update_settings(
     before_revealed = compute_reveal_state(conn, before_settings)["is_revealed"]
 
     data = req.model_dump(exclude_none=True)
+    for color_key in ("team_a_color", "team_b_color"):
+        if color_key in data:
+            raw_c = str(data[color_key]).strip()
+            if not HEX_COLOR_RE.match(raw_c):
+                conn.close()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{color_key} は #RRGGBB 形式のカラーコード（例: #ef4444）で指定してください",
+                )
+            data[color_key] = normalize_hex_color(raw_c)
+
     for k, v in data.items():
         update_setting(conn, k, str(v))
     add_log(conn, "settings", f"ゲーム設定を更新: {', '.join(data.keys())}", "admin")
@@ -697,6 +719,156 @@ async def test_discord_webhook(
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"ok": True, "message": msg}
+
+
+MAX_MISSION_VIDEO_BYTES = 25 * 1024 * 1024  # 25MB上限（Discord直接添付は10MB以下推奨）
+
+
+@app.get("/api/missions/{mission_id}/video")
+async def get_mission_video(mission_id: int):
+    """ミッションに添付された動画ファイルをストリーミング/再生用に返す。"""
+    conn = get_conn()
+    m = conn.fetchone_dict(
+        "SELECT video_filename, video_mime, video_data_b64 FROM missions WHERE id = ?",
+        (mission_id,),
+    )
+    conn.close()
+    if not m or not m.get("video_data_b64"):
+        raise HTTPException(status_code=404, detail="動画が見つかりません")
+    raw_bytes = base64.b64decode(m["video_data_b64"])
+    mime = m.get("video_mime") or "video/mp4"
+    return Response(
+        content=raw_bytes,
+        media_type=mime,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.post("/api/admin/missions/form")
+async def create_mission_with_video(
+    title: str = Form(...),
+    description: str = Form(...),
+    trigger_time: str = Form(...),
+    end_time: str = Form(...),
+    reward_area_km2: float = Form(default=0.0),
+    reward_text: str = Form(default=""),
+    status: str = Form(default="scheduled"),
+    video: Optional[UploadFile] = File(default=None),
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    """任意の動画ファイル添付付きで新規ミッションを作成・即時発動する。"""
+    verify_admin(x_admin_token)
+    v_fname, v_mime, v_b64 = "", "", ""
+    if video and video.filename:
+        raw_bytes = await video.read()
+        if len(raw_bytes) > MAX_MISSION_VIDEO_BYTES:
+            raise HTTPException(status_code=413, detail="動画ファイルは25MB以下にしてください（Discord直接添付は10MB以下推奨）")
+        if raw_bytes:
+            v_fname = os.path.basename(video.filename)
+            v_mime = video.content_type or "video/mp4"
+            v_b64 = base64.b64encode(raw_bytes).decode("ascii")
+
+    conn = get_conn()
+    ts = now_jst_iso()
+    activated_at = ts if status == "active" else None
+    r_text = reward_text.strip() or (f"ボーナス面積 +{reward_area_km2:g} km²" if reward_area_km2 else "")
+    mid = conn.insert_and_get_id(
+        """
+        INSERT INTO missions (
+            title, description, trigger_time, end_time,
+            reward_area_km2, reward_text, status, activated_at, created_at,
+            video_filename, video_mime, video_data_b64
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            title.strip(),
+            description.strip(),
+            trigger_time,
+            end_time,
+            reward_area_km2,
+            r_text,
+            status,
+            activated_at,
+            ts,
+            v_fname,
+            v_mime,
+            v_b64,
+        ),
+    )
+    add_log(
+        conn,
+        "mission",
+        f"ミッション作成: {title.strip()} ({trigger_time}〜{end_time})" + (f" [動画: {v_fname}]" if v_fname else ""),
+        "admin",
+    )
+    settings = get_settings(conn)
+    conn.commit()
+    conn.close()
+
+    if status == "active":
+        notify_players_mission_activated(
+            settings,
+            title.strip(),
+            description.strip(),
+            trigger_time,
+            end_time,
+            r_text,
+            mission_id=mid,
+            video_filename=v_fname,
+            video_mime=v_mime,
+            video_data_b64=v_b64,
+        )
+        await broadcaster.broadcast("mission_activated", {"id": mid, "title": title.strip(), "description": description.strip()})
+    await broadcaster.broadcast("state_updated", {"reason": "mission_created"})
+    return {"ok": True, "id": mid, "has_video": bool(v_b64), "video_filename": v_fname}
+
+
+@app.post("/api/admin/missions/{mission_id}/video")
+async def upload_mission_video(
+    mission_id: int,
+    video: UploadFile = File(...),
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    """既存ミッションへ動画ファイルを追加・差し替えする。"""
+    verify_admin(x_admin_token)
+    raw_bytes = await video.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="動画ファイルが空です")
+    if len(raw_bytes) > MAX_MISSION_VIDEO_BYTES:
+        raise HTTPException(status_code=413, detail="動画ファイルは25MB以下にしてください（Discord直接添付は10MB以下推奨）")
+
+    v_fname = os.path.basename(video.filename or "mission_video.mp4")
+    v_mime = video.content_type or "video/mp4"
+    v_b64 = base64.b64encode(raw_bytes).decode("ascii")
+
+    conn = get_conn()
+    m = conn.fetchone_dict("SELECT id, title FROM missions WHERE id = ?", (mission_id,))
+    if not m:
+        conn.close()
+        raise HTTPException(status_code=404, detail="ミッションが見つかりません")
+    conn.execute(
+        "UPDATE missions SET video_filename=?, video_mime=?, video_data_b64=? WHERE id=?",
+        (v_fname, v_mime, v_b64, mission_id),
+    )
+    add_log(conn, "mission", f"ミッション「{m['title']}」に動画を添付: {v_fname}", "admin")
+    conn.commit()
+    conn.close()
+    await broadcaster.broadcast("state_updated", {"reason": "mission_video_updated"})
+    return {"ok": True, "video_filename": v_fname}
+
+
+@app.delete("/api/admin/missions/{mission_id}/video")
+async def delete_mission_video(
+    mission_id: int,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    verify_admin(x_admin_token)
+    conn = get_conn()
+    conn.execute("UPDATE missions SET video_filename='', video_mime='', video_data_b64='' WHERE id=?", (mission_id,))
+    conn.commit()
+    conn.close()
+    await broadcaster.broadcast("state_updated", {"reason": "mission_video_deleted"})
+    return {"ok": True}
 
 
 @app.post("/api/admin/missions")
@@ -788,6 +960,10 @@ async def update_mission(
             data.get("trigger_time", m["trigger_time"]),
             data.get("end_time", m["end_time"]),
             data.get("reward_text", m["reward_text"]),
+            mission_id=mission_id,
+            video_filename=m.get("video_filename", ""),
+            video_mime=m.get("video_mime", ""),
+            video_data_b64=m.get("video_data_b64", ""),
         )
         await broadcaster.broadcast(
             "mission_activated",

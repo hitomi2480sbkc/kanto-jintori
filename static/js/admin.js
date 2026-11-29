@@ -80,11 +80,13 @@ function renderAll() {
   revEl.className = `badge ${rev.is_revealed ? "badge-reveal-on" : "badge-reveal-off"}`;
 
   // Scores
+  document.getElementById("adminTeamACard").style.borderLeftColor = sc.A.color;
   document.getElementById("aName").textContent = sc.A.name;
   document.getElementById("aCount").textContent = `${sc.A.count} 自治体`;
   document.getElementById("aTotal").textContent = `${sc.A.total_area_km2.toLocaleString()} km²`;
   document.getElementById("aBreakdown").textContent = `陣地 ${sc.A.territory_area_km2} + ボーナス ${sc.A.bonus_area_km2}`;
 
+  document.getElementById("adminTeamBCard").style.borderLeftColor = sc.B.color;
   document.getElementById("bName").textContent = sc.B.name;
   document.getElementById("bCount").textContent = `${sc.B.count} 自治体`;
   document.getElementById("bTotal").textContent = `${sc.B.total_area_km2.toLocaleString()} km²`;
@@ -195,8 +197,8 @@ function renderTerritoriesTable() {
           <td>
             <div style="display:flex; gap:0.25rem;">
               <button class="btn btn-sm ${m.owner_team === "" ? "btn-primary" : ""}" onclick="setOwner('${m.code}', '')">未</button>
-              <button class="btn btn-sm ${m.owner_team === "A" ? "btn-danger" : ""}" onclick="setOwner('${m.code}', 'A')">A</button>
-              <button class="btn btn-sm ${m.owner_team === "B" ? "btn-primary" : ""}" style="${m.owner_team === "B" ? "background:#2563eb;" : ""}" onclick="setOwner('${m.code}', 'B')">B</button>
+              <button class="btn btn-sm" style="${m.owner_team === "A" ? `background:${stateData.settings.team_a_color};border-color:${stateData.settings.team_a_color};color:#fff;` : ""}" onclick="setOwner('${m.code}', 'A')">A</button>
+              <button class="btn btn-sm" style="${m.owner_team === "B" ? `background:${stateData.settings.team_b_color};border-color:${stateData.settings.team_b_color};color:#fff;` : ""}" onclick="setOwner('${m.code}', 'B')">B</button>
             </div>
           </td>
           <td>
@@ -264,6 +266,8 @@ function renderMissions() {
     box.innerHTML = `<div class="card">ミッションがありません</div>`;
     return;
   }
+  const colorA = stateData.settings.team_a_color || "#ef4444";
+  const colorB = stateData.settings.team_b_color || "#3b82f6";
   box.innerHTML = list
     .map((m) => {
       const stBadge =
@@ -272,16 +276,30 @@ function renderMissions() {
           : m.status === "scheduled"
           ? `<span class="badge badge-waiting">🕒 予約済</span>`
           : `<span class="badge badge-paused">終了</span>`;
+      const videoBlock = m.has_video
+        ? `
+          <div style="margin:0.45rem 0;">
+            <span class="badge" style="margin-bottom:0.35rem;">🎬 動画添付済: ${m.video_filename || "video"}</span>
+            <video controls playsinline preload="metadata" src="/api/missions/${m.id}/video" style="width:100%;max-height:200px;border-radius:8px;background:#000;display:block;"></video>
+          </div>
+        `
+        : "";
       return `
         <div class="card">
           <div class="card-title"><span>${m.title}</span>${stBadge}</div>
           <div style="font-size:0.78rem;color:var(--text-muted);">🕒 ${m.trigger_time}〜${m.end_time} | 報酬: +${m.reward_area_km2} km²</div>
           <div style="font-size:0.84rem;margin:0.4rem 0;">${m.description}</div>
-          <div style="display:flex; gap:0.35rem; flex-wrap:wrap;">
+          ${videoBlock}
+          <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.4rem;">
             ${m.status !== "active" ? `<button class="btn btn-sm btn-warning" onclick="updateMission(${m.id}, {status:'active'})">⚡ 今すぐ発動</button>` : ""}
             ${m.status === "active" ? `<button class="btn btn-sm" onclick="updateMission(${m.id}, {status:'completed'})">完了にする</button>` : ""}
-            ${!m.winner_team ? `<button class="btn btn-sm btn-danger" onclick="updateMission(${m.id}, {winner_team:'A', status:'completed'})">🏆 A達成(+${m.reward_area_km2})</button>` : ""}
-            ${!m.winner_team ? `<button class="btn btn-sm btn-primary" onclick="updateMission(${m.id}, {winner_team:'B', status:'completed'})">🏆 B達成(+${m.reward_area_km2})</button>` : ""}
+            ${!m.winner_team ? `<button class="btn btn-sm" style="background:${colorA};border-color:${colorA};color:#fff;" onclick="updateMission(${m.id}, {winner_team:'A', status:'completed'})">🏆 A達成(+${m.reward_area_km2})</button>` : ""}
+            ${!m.winner_team ? `<button class="btn btn-sm" style="background:${colorB};border-color:${colorB};color:#fff;" onclick="updateMission(${m.id}, {winner_team:'B', status:'completed'})">🏆 B達成(+${m.reward_area_km2})</button>` : ""}
+            <label class="btn btn-sm" style="cursor:pointer;">
+              🎬 ${m.has_video ? "動画変更" : "動画追加"}
+              <input type="file" accept="video/*" style="display:none;" onchange="uploadMissionVideo(${m.id}, this)" />
+            </label>
+            ${m.has_video ? `<button class="btn btn-sm" onclick="deleteMissionVideo(${m.id})">動画削除</button>` : ""}
             <button class="btn btn-sm" onclick="deleteMission(${m.id})">🗑 削除</button>
           </div>
           ${m.winner_team ? `<div style="margin-top:0.35rem;font-size:0.78rem;color:#86efac;">達成済み: チーム${m.winner_team}</div>` : ""}
@@ -293,23 +311,71 @@ function renderMissions() {
 
 async function createMission(e) {
   e.preventDefault();
-  const payload = {
-    title: document.getElementById("mTitle").value.trim(),
-    description: document.getElementById("mDesc").value.trim(),
-    trigger_time: document.getElementById("mTrigger").value,
-    end_time: document.getElementById("mEnd").value,
-    reward_area_km2: Number(document.getElementById("mRewardArea").value || 0),
-    status: document.getElementById("mStatus").value,
-  };
-  const res = await fetch("/api/admin/missions", {
-    method: "POST",
-    headers: adminHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(payload),
-  });
-  if (res.ok) {
+  const btn = document.getElementById("mSubmitBtn");
+  btn.disabled = true;
+  btn.textContent = "登録中...";
+  try {
+    const fd = new FormData();
+    fd.append("title", document.getElementById("mTitle").value.trim());
+    fd.append("description", document.getElementById("mDesc").value.trim());
+    fd.append("trigger_time", document.getElementById("mTrigger").value);
+    fd.append("end_time", document.getElementById("mEnd").value);
+    fd.append("reward_area_km2", document.getElementById("mRewardArea").value || "0");
+    fd.append("status", document.getElementById("mStatus").value);
+    const videoInput = document.getElementById("mVideo");
+    if (videoInput.files[0]) {
+      fd.append("video", videoInput.files[0]);
+    }
+    const res = await fetch("/api/admin/missions/form", {
+      method: "POST",
+      headers: adminHeaders(),
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast("エラー: " + (data.detail || "ミッション登録失敗"));
+      return;
+    }
     document.getElementById("mTitle").value = "";
     document.getElementById("mDesc").value = "";
-    showToast("ミッションを登録しました！");
+    videoInput.value = "";
+    showToast(data.has_video ? "🎬 動画付きでミッションを登録しました！" : "ミッションを登録しました！");
+    await refreshAll();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "⚡ ミッションを登録";
+  }
+}
+
+async function uploadMissionVideo(id, inputEl) {
+  const file = inputEl.files[0];
+  if (!file) return;
+  showToast("動画をアップロード中...");
+  const fd = new FormData();
+  fd.append("video", file);
+  const res = await fetch(`/api/admin/missions/${id}/video`, {
+    method: "POST",
+    headers: adminHeaders(),
+    body: fd,
+  });
+  const data = await res.json().catch(() => ({}));
+  inputEl.value = "";
+  if (!res.ok) {
+    showToast("動画アップロードエラー: " + (data.detail || "失敗"));
+    return;
+  }
+  showToast(`🎬 動画「${data.video_filename}」を添付しました`);
+  await refreshAll();
+}
+
+async function deleteMissionVideo(id) {
+  if (!confirm("このミッションの添付動画を削除しますか？")) return;
+  const res = await fetch(`/api/admin/missions/${id}/video`, {
+    method: "DELETE",
+    headers: adminHeaders(),
+  });
+  if (res.ok) {
+    showToast("添付動画を削除しました");
     await refreshAll();
   }
 }
@@ -376,12 +442,34 @@ async function deleteRevealSchedule(id) {
   await refreshAll();
 }
 
+function syncColorInput(team, source) {
+  const txtEl = document.getElementById(team === "A" ? "sTeamAColor" : "sTeamBColor");
+  const pickEl = document.getElementById(team === "A" ? "sTeamAColorPicker" : "sTeamBColorPicker");
+  if (source === "picker") {
+    txtEl.value = pickEl.value.toLowerCase();
+  } else {
+    let val = txtEl.value.trim();
+    if (/^[0-9a-fA-F]{6}$/.test(val)) {
+      val = "#" + val;
+    }
+    if (/^#[0-9a-fA-F]{6}$/.test(val)) {
+      pickEl.value = val.toLowerCase();
+    }
+  }
+}
+
 function renderSettingsForm() {
   const s = stateData.settings;
   document.getElementById("sStartTime").value = s.start_time || "09:00";
   document.getElementById("sEndTime").value = s.end_time || "21:00";
   document.getElementById("sTeamAName").value = s.team_a_name || "";
   document.getElementById("sTeamBName").value = s.team_b_name || "";
+  const colorA = /^#[0-9a-fA-F]{6}$/.test(s.team_a_color || "") ? s.team_a_color.toLowerCase() : "#ef4444";
+  const colorB = /^#[0-9a-fA-F]{6}$/.test(s.team_b_color || "") ? s.team_b_color.toLowerCase() : "#3b82f6";
+  document.getElementById("sTeamAColor").value = colorA;
+  document.getElementById("sTeamAColorPicker").value = colorA;
+  document.getElementById("sTeamBColor").value = colorB;
+  document.getElementById("sTeamBColorPicker").value = colorB;
   document.getElementById("sTeamABonus").value = s.team_a_bonus_area || "0";
   document.getElementById("sTeamBBonus").value = s.team_b_bonus_area || "0";
   document.getElementById("sAllowSteal").value = s.allow_steal || "0";
@@ -430,10 +518,15 @@ async function saveSettings(e) {
     end_time: document.getElementById("sEndTime").value,
     team_a_name: document.getElementById("sTeamAName").value,
     team_b_name: document.getElementById("sTeamBName").value,
+    team_a_color: document.getElementById("sTeamAColor").value.trim(),
+    team_b_color: document.getElementById("sTeamBColor").value.trim(),
     team_a_bonus_area: document.getElementById("sTeamABonus").value,
     team_b_bonus_area: document.getElementById("sTeamBBonus").value,
     allow_steal: document.getElementById("sAllowSteal").value,
     announcement: document.getElementById("sAnnouncement").value,
+    discord_admin_webhook_url: document.getElementById("sDiscordAdminUrl").value.trim(),
+    discord_player_webhook_url: document.getElementById("sDiscordPlayerUrl").value.trim(),
+    app_base_url: document.getElementById("sAppBaseUrl").value.trim(),
   };
   const res = await fetch("/api/admin/settings", {
     method: "POST",
@@ -443,6 +536,9 @@ async function saveSettings(e) {
   if (res.ok) {
     showToast("設定を保存しました");
     await refreshAll();
+  } else {
+    const err = await res.json().catch(() => ({}));
+    showToast("保存エラー: " + (err.detail || res.status));
   }
 }
 

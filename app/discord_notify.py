@@ -1,7 +1,7 @@
 """
 Discord Webhook 通知モジュール。
 - ゲームマスター向けチャンネル: クエストクリア申請（証拠写真プレビュー付き）
-- プレイヤー向けチャンネル: ミッション発動・相手チーム戦況公開・ゲーム終了
+- プレイヤー向けチャンネル: ミッション発動（任意動画ファイル添付対応）・相手チーム戦況公開・ゲーム終了・最終結果発表
 非同期（バックグラウンドタスク）で送信するため、API応答速度に影響しない。
 """
 
@@ -9,9 +9,26 @@ import asyncio
 import base64
 import json
 import os
+import re
 from typing import Optional
 
 import requests
+
+HEX_COLOR_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def normalize_hex_color(value: str, fallback: str = "#ef4444") -> str:
+    m = HEX_COLOR_RE.match((value or "").strip())
+    if not m:
+        return fallback
+    return f"#{m.group(1).lower()}"
+
+
+def hex_color_to_int(value: str, default: int) -> int:
+    m = HEX_COLOR_RE.match((value or "").strip())
+    if not m:
+        return default
+    return int(m.group(1), 16)
 
 
 def resolve_webhook_url(settings: dict[str, str], setting_key: str, env_key: str) -> str:
@@ -33,26 +50,31 @@ def _post_webhook_sync(
     content: str = "",
     embed: Optional[dict] = None,
     photo_data_url: str = "",
+    attachment: Optional[tuple[str, bytes, str]] = None,
+    fallback_note: str = "",
 ) -> tuple[bool, str]:
     if not webhook_url:
         return False, "Webhook URLが未設定です"
     if not webhook_url.startswith("https://"):
         return False, "Webhook URLは https:// で始まる必要があります"
 
+    embed_copy = json.loads(json.dumps(embed)) if embed else None
     payload: dict = {"username": "関東陣取り合戦 BOT"}
     if content:
         payload["content"] = content
-    if embed:
-        payload["embeds"] = [embed]
+    if embed_copy:
+        payload["embeds"] = [embed_copy]
 
     files = None
-    # Base64 data URL の写真があれば Discord Embed 画像として添付送信
-    if photo_data_url and photo_data_url.startswith("data:image/") and "," in photo_data_url:
+    if attachment is not None:
+        fname, fbytes, fmime = attachment
+        files = {"file": (fname or "mission_video.mp4", fbytes, fmime or "video/mp4")}
+    elif photo_data_url and photo_data_url.startswith("data:image/") and "," in photo_data_url:
         try:
             b64_part = photo_data_url.split(",", 1)[1]
             img_bytes = base64.b64decode(b64_part)
-            if embed is not None:
-                embed["image"] = {"url": "attachment://evidence.jpg"}
+            if embed_copy is not None:
+                embed_copy["image"] = {"url": "attachment://evidence.jpg"}
             files = {"file": ("evidence.jpg", img_bytes, "image/jpeg")}
         except Exception:
             files = None
@@ -63,10 +85,21 @@ def _post_webhook_sync(
                 webhook_url,
                 data={"payload_json": json.dumps(payload, ensure_ascii=False)},
                 files=files,
-                timeout=12,
+                timeout=45,
             )
+            # 動画サイズがDiscordのサーバー上限(10MB等)を超えた場合はテキスト＋リンクのみでフォールバック送信
+            if resp.status_code == 413 and attachment is not None:
+                if embed_copy is not None and fallback_note:
+                    embed_copy.setdefault("fields", []).append(
+                        {"name": "🎬 添付動画", "value": fallback_note, "inline": False}
+                    )
+                    payload["embeds"] = [embed_copy]
+                resp2 = requests.post(webhook_url, json=payload, timeout=15)
+                if 200 <= resp2.status_code < 300:
+                    return True, "動画サイズ上限超過のためリンク形式で送信しました"
+                return False, f"Discordエラー HTTP {resp2.status_code}: {resp2.text[:200]}"
         else:
-            resp = requests.post(webhook_url, json=payload, timeout=12)
+            resp = requests.post(webhook_url, json=payload, timeout=15)
 
         if 200 <= resp.status_code < 300:
             return True, "送信成功"
@@ -80,9 +113,11 @@ async def send_webhook_async(
     content: str = "",
     embed: Optional[dict] = None,
     photo_data_url: str = "",
+    attachment: Optional[tuple[str, bytes, str]] = None,
+    fallback_note: str = "",
 ) -> tuple[bool, str]:
     return await asyncio.to_thread(
-        _post_webhook_sync, webhook_url, content, embed, photo_data_url
+        _post_webhook_sync, webhook_url, content, embed, photo_data_url, attachment, fallback_note
     )
 
 
@@ -91,12 +126,16 @@ def fire_and_forget_webhook(
     content: str = "",
     embed: Optional[dict] = None,
     photo_data_url: str = "",
+    attachment: Optional[tuple[str, bytes, str]] = None,
+    fallback_note: str = "",
 ):
     if not webhook_url:
         return
 
     async def _runner():
-        ok, msg = await send_webhook_async(webhook_url, content, embed, photo_data_url)
+        ok, msg = await send_webhook_async(
+            webhook_url, content, embed, photo_data_url, attachment, fallback_note
+        )
         if not ok:
             print(f"[discord] webhook failed: {msg}")
 
@@ -119,7 +158,11 @@ def notify_admin_new_claim(
     if not url:
         return
     team_name = settings.get("team_a_name", "チームA") if team == "A" else settings.get("team_b_name", "チームB")
-    color = 0xEF4444 if team == "A" else 0x3B82F6
+    color = (
+        hex_color_to_int(settings.get("team_a_color", "#ef4444"), 0xEF4444)
+        if team == "A"
+        else hex_color_to_int(settings.get("team_b_color", "#3b82f6"), 0x3B82F6)
+    )
     base = resolve_base_url(settings)
     admin_link = f"{base}/admin" if base else ""
 
@@ -134,7 +177,7 @@ def notify_admin_new_claim(
         fields.append({"name": "管理人画面", "value": f"[承認キューを開く]({admin_link})", "inline": False})
 
     embed = {
-        "title": f"🚩 クエストクリア申請が届きました！",
+        "title": "🚩 クエストクリア申請が届きました！",
         "color": color,
         "fields": fields,
         "footer": {"text": "管理人画面から承認・却下を行ってください"},
@@ -149,8 +192,12 @@ def notify_players_mission_activated(
     trigger_time: str = "",
     end_time: str = "",
     reward_text: str = "",
+    mission_id: Optional[int] = None,
+    video_filename: str = "",
+    video_mime: str = "",
+    video_data_b64: str = "",
 ):
-    """プレイヤー向けチャンネルへ、ミッション発動通知を送信する。"""
+    """プレイヤー向けチャンネルへ、ミッション発動通知（任意動画ファイル添付対応）を送信する。"""
     url = resolve_webhook_url(settings, "discord_player_webhook_url", "DISCORD_PLAYER_WEBHOOK_URL")
     if not url:
         return
@@ -163,6 +210,21 @@ def notify_players_mission_activated(
     if base:
         fields.append({"name": "マップを開く", "value": f"[関東陣取りマップ]({base}/)", "inline": False})
 
+    attachment = None
+    fallback_note = ""
+    if video_data_b64:
+        try:
+            vbytes = base64.b64decode(video_data_b64)
+            fname = video_filename or "mission_video.mp4"
+            fmime = video_mime or "video/mp4"
+            attachment = (fname, vbytes, fmime)
+            if base and mission_id is not None:
+                fallback_note = f"[サイト上で動画を再生する]({base}/api/missions/{mission_id}/video)"
+            else:
+                fallback_note = f"サイト内のミッションタブから動画（{fname}）を再生してください"
+        except Exception:
+            attachment = None
+
     embed = {
         "title": f"⚡ ミッション発動：{title}",
         "description": description,
@@ -170,7 +232,13 @@ def notify_players_mission_activated(
         "fields": fields,
         "footer": {"text": "関東1都6県 リアル陣取り合戦"},
     }
-    fire_and_forget_webhook(url, content="@everyone", embed=embed)
+    fire_and_forget_webhook(
+        url,
+        content="@everyone",
+        embed=embed,
+        attachment=attachment,
+        fallback_note=fallback_note,
+    )
 
 
 def notify_players_reveal_opened(
@@ -189,8 +257,8 @@ def notify_players_reveal_opened(
     a_name = settings.get("team_a_name", "レッドチーム")
     b_name = settings.get("team_b_name", "ブルーチーム")
     fields = [
-        {"name": f"🔴 {a_name}", "value": f"**{team_a_area:,.2f} km²**（{team_a_count} 自治体）", "inline": True},
-        {"name": f"🔵 {b_name}", "value": f"**{team_b_area:,.2f} km²**（{team_b_count} 自治体）", "inline": True},
+        {"name": f"■ {a_name}", "value": f"**{team_a_area:,.2f} km²**（{team_a_count} 自治体）", "inline": True},
+        {"name": f"■ {b_name}", "value": f"**{team_b_area:,.2f} km²**（{team_b_count} 自治体）", "inline": True},
     ]
     if base:
         fields.append({"name": "リアルタイム地図", "value": f"[今すぐ戦況マップを確認する]({base}/)", "inline": False})
@@ -238,17 +306,17 @@ async def notify_players_final_results_async(
 
     if team_a_area > team_b_area:
         winner_line = f"🏆 優勝：**{a_name}**（+{round(team_a_area - team_b_area, 2):,.2f} km²差）"
-        color = 0xEF4444
+        color = hex_color_to_int(settings.get("team_a_color", "#ef4444"), 0xEF4444)
     elif team_b_area > team_a_area:
         winner_line = f"🏆 優勝：**{b_name}**（+{round(team_b_area - team_a_area, 2):,.2f} km²差）"
-        color = 0x3B82F6
+        color = hex_color_to_int(settings.get("team_b_color", "#3b82f6"), 0x3B82F6)
     else:
         winner_line = "🤝 結果：**引き分け！**"
         color = 0x22C55E
 
     fields = [
-        {"name": f"🔴 {a_name}", "value": f"**{team_a_area:,.2f} km²**（{team_a_count} 自治体）", "inline": True},
-        {"name": f"🔵 {b_name}", "value": f"**{team_b_area:,.2f} km²**（{team_b_count} 自治体）", "inline": True},
+        {"name": f"■ {a_name}", "value": f"**{team_a_area:,.2f} km²**（{team_a_count} 自治体）", "inline": True},
+        {"name": f"■ {b_name}", "value": f"**{team_b_area:,.2f} km²**（{team_b_count} 自治体）", "inline": True},
     ]
     if base:
         fields.append({"name": "最終マップ", "value": f"[最終陣地マップを見る]({base}/)", "inline": False})

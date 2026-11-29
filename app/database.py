@@ -171,7 +171,10 @@ def init_db():
             status TEXT NOT NULL DEFAULT 'scheduled',
             winner_team TEXT NOT NULL DEFAULT '',
             activated_at TEXT,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            video_filename TEXT NOT NULL DEFAULT '',
+            video_mime TEXT NOT NULL DEFAULT '',
+            video_data_b64 TEXT NOT NULL DEFAULT ''
         )
         """,
         f"""
@@ -196,6 +199,21 @@ def init_db():
 
     for stmt in ddl_statements:
         conn.execute(stmt)
+
+    # 既存の missions テーブルへ動画用カラムを自動マイグレーション
+    video_cols = [
+        ("video_filename", "TEXT NOT NULL DEFAULT ''"),
+        ("video_mime", "TEXT NOT NULL DEFAULT ''"),
+        ("video_data_b64", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    if conn.postgres:
+        for col, col_def in video_cols:
+            conn.execute(f"ALTER TABLE missions ADD COLUMN IF NOT EXISTS {col} {col_def}")
+    else:
+        existing_cols = {r["name"] for r in conn.fetchall_dicts("PRAGMA table_info(missions)")}
+        for col, col_def in video_cols:
+            if col not in existing_cols:
+                conn.execute(f"ALTER TABLE missions ADD COLUMN {col} {col_def}")
 
     # 初期設定
     default_settings = {

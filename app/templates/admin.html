@@ -26,12 +26,12 @@
   <div class="container">
     <!-- リアルタイム戦況サマリー（管理人は常に両チームの正確な数値を把握可能） -->
     <div class="grid-4" style="margin-bottom:1rem;">
-      <div class="team-card team-a">
+      <div class="team-card team-a" id="adminTeamACard">
         <div class="team-title"><span id="aName">レッドチーム</span><span id="aCount">0自治体</span></div>
         <div class="team-score" id="aTotal">0.00 km²</div>
         <div class="team-sub" id="aBreakdown">陣地 0 + ボーナス 0</div>
       </div>
-      <div class="team-card team-b">
+      <div class="team-card team-b" id="adminTeamBCard">
         <div class="team-title"><span id="bName">ブルーチーム</span><span id="bCount">0自治体</span></div>
         <div class="team-score" id="bTotal">0.00 km²</div>
         <div class="team-sub" id="bBreakdown">陣地 0 + ボーナス 0</div>
@@ -149,7 +149,11 @@
                   </select>
                 </div>
               </div>
-              <button type="submit" class="btn btn-primary btn-block">⚡ ミッションを登録</button>
+              <div class="form-group">
+                <label>添付動画ファイル（任意・MP4等 / Discord直接添付は10MB以下推奨・上限25MB）</label>
+                <input id="mVideo" class="input" type="file" accept="video/*" />
+              </div>
+              <button type="submit" id="mSubmitBtn" class="btn btn-primary btn-block">⚡ ミッションを登録</button>
             </form>
           </div>
           <div>
@@ -197,6 +201,22 @@
                 <div class="form-group">
                   <label>チームB名</label>
                   <input id="sTeamBName" class="input" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>チームA カラーコード</label>
+                  <div style="display:flex; gap:0.4rem; align-items:center;">
+                    <input id="sTeamAColorPicker" type="color" value="#ef4444" oninput="syncColorInput('A', 'picker')" style="width:44px; height:36px; border:1px solid var(--border); border-radius:8px; background:#0f172a; cursor:pointer; padding:2px;" />
+                    <input id="sTeamAColor" class="input" type="text" maxlength="7" placeholder="#ef4444" oninput="syncColorInput('A', 'text')" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>チームB カラーコード</label>
+                  <div style="display:flex; gap:0.4rem; align-items:center;">
+                    <input id="sTeamBColorPicker" type="color" value="#3b82f6" oninput="syncColorInput('B', 'picker')" style="width:44px; height:36px; border:1px solid var(--border); border-radius:8px; background:#0f172a; cursor:pointer; padding:2px;" />
+                    <input id="sTeamBColor" class="input" type="text" maxlength="7" placeholder="#3b82f6" oninput="syncColorInput('B', 'text')" />
+                  </div>
                 </div>
               </div>
               <div class="grid-2">
@@ -318,6 +338,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script src="/static/js/admin.js"></script>
+  <script src="/static/js/admin.js?v=20261129"></script>
 </body>
 </html>

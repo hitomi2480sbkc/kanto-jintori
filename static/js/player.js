@@ -132,13 +132,13 @@ function getPolygonStyle(code) {
   if (m && m.owner_team === "A") {
     fillColor = (gameState?.settings?.team_a_color) || "#ef4444";
     fillOpacity = 0.62;
-    color = "#fca5a5";
-    weight = 1.3;
+    color = fillColor;
+    weight = 1.6;
   } else if (m && m.owner_team === "B") {
     fillColor = (gameState?.settings?.team_b_color) || "#3b82f6";
     fillOpacity = 0.62;
-    color = "#93c5fd";
-    weight = 1.3;
+    color = fillColor;
+    weight = 1.6;
   }
 
   if (isSelected) {
@@ -393,11 +393,15 @@ function renderMissions() {
       const winner = m.winner_team
         ? `<div style="margin-top:0.4rem;font-size:0.8rem;color:#86efac;">🏆 達成: ${m.winner_team === "A" ? gameState.settings.team_a_name : gameState.settings.team_b_name}</div>`
         : "";
+      const videoHtml = m.has_video
+        ? `<video controls playsinline preload="metadata" src="/api/missions/${m.id}/video" style="width:100%;max-height:240px;border-radius:8px;margin-top:0.5rem;background:#000;display:block;"></video>`
+        : "";
       return `
         <div class="card" style="${isAct ? "border-color:#f59e0b;" : ""}">
           <div class="card-title"><span>${m.title}</span>${stBadge}</div>
           <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.4rem;">🕒 ${m.trigger_time} 〜 ${m.end_time} | 🎁 ${m.reward_text || "特別報酬"}</div>
           <div style="font-size:0.86rem;">${m.description}</div>
+          ${videoHtml}
           ${winner}
         </div>
       `;
