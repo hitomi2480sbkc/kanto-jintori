@@ -470,6 +470,8 @@ function renderSettingsForm() {
   document.getElementById("sTeamAColorPicker").value = colorA;
   document.getElementById("sTeamBColor").value = colorB;
   document.getElementById("sTeamBColorPicker").value = colorB;
+  document.getElementById("sTeamAPin").value = s.team_a_pin || "";
+  document.getElementById("sTeamBPin").value = s.team_b_pin || "";
   document.getElementById("sTeamABonus").value = s.team_a_bonus_area || "0";
   document.getElementById("sTeamBBonus").value = s.team_b_bonus_area || "0";
   document.getElementById("sAllowSteal").value = s.allow_steal || "0";
@@ -554,6 +556,8 @@ async function saveSettings(e) {
     team_b_name: document.getElementById("sTeamBName").value,
     team_a_color: document.getElementById("sTeamAColor").value.trim(),
     team_b_color: document.getElementById("sTeamBColor").value.trim(),
+    team_a_pin: document.getElementById("sTeamAPin").value.trim(),
+    team_b_pin: document.getElementById("sTeamBPin").value.trim(),
     team_a_bonus_area: document.getElementById("sTeamABonus").value,
     team_b_bonus_area: document.getElementById("sTeamBBonus").value,
     allow_steal: document.getElementById("sAllowSteal").value,

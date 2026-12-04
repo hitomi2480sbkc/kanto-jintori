@@ -34,22 +34,22 @@ ORIGIN_LON = 139.5582
 ROUTES_API_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 
 DEFAULT_QUEST_TEMPLATES = {
-    1: "【★1 遠征クリア】市区町村内の駅名標・バス停・カントリーサイン（境界標識）のいずれか1つとチーム全員で記念撮影して送信！",
-    2: "【★2 標準】市区町村内の主要駅または役所・役場前でチーム全員の自撮り写真を撮影して送信！",
-    3: "【★3 中級】市区町村内の商店街・公園・観光案内板のいずれかで写真を撮り、現地のお店で1品購入してレシート＆写真を送信！",
-    4: "【★4 上級】市区町村内の歴史スポットまたはランドマークを2か所巡り、さらにご当地グルメ・名物を1つ完食した証拠写真を送信！",
-    5: "【★5 超難関】市区町村内の象徴的スポットを3か所制覇＋現地で名物グルメを堪能＋ご当地お土産を購入し、すべての証拠写真とレシートを送信！",
+    1: "【★1 電車通過OK】電車に乗ったままでもクリア可能！GPSのスクリーンショットなど、その市区町村にいることが分かる証拠をゲームマスターに送信！",
+    2: "【★2 駅周辺】電車を降りて、駅近くのランドマーク（商店街・公園・観光案内板・役所・役場・消防署・警察・交番など）の写真を撮影して送信！",
+    3: "【★3 現地買い物】★2（駅近くのランドマーク撮影）に加えて、現地のお店（コンビニ可）で1品購入し、商品・レシートの写真を送信！",
+    4: "【★4 観光・グルメ】市区町村内の観光地またはグルメの写真を合計2枚撮影して送信！",
+    5: "【★5 地域満喫】★4（観光地またはグルメの写真計2枚）に加えて、現地のお店で1品購入（コンビニ不可）し、証拠写真とレシートを送信！",
 }
 
 
-def next_saturday_0830_jst() -> tuple[str, str]:
+def next_saturday_0900_jst() -> tuple[str, str]:
     jst = ZoneInfo("Asia/Tokyo")
     now = datetime.datetime.now(jst)
     days_ahead = (5 - now.weekday()) % 7
-    if days_ahead == 0 and (now.hour > 8 or (now.hour == 8 and now.minute >= 30)):
+    if days_ahead == 0 and (now.hour > 9 or (now.hour == 9 and now.minute >= 0)):
         days_ahead = 7
     target = (now + datetime.timedelta(days=days_ahead)).replace(
-        hour=8, minute=30, second=0, microsecond=0
+        hour=9, minute=0, second=0, microsecond=0
     )
     return target.isoformat(), target.strftime("%Y-%m-%d (%a) %H:%M JST")
 
@@ -244,7 +244,7 @@ def main():
         print("エラー: .env に GOOGLE_MAPS_API_KEY が設定されていません。")
         sys.exit(1)
 
-    departure_iso, departure_str = next_saturday_0830_jst()
+    departure_iso, departure_str = next_saturday_0900_jst()
     print(f"出発地: たまプラーザ駅 ({ORIGIN_LAT}, {ORIGIN_LON})")
     print(f"出発日時: {departure_str}")
 
@@ -292,7 +292,7 @@ def main():
                     res["drive_minutes"],
                     float(r["area_km2"]),
                 )
-                summary = f"実測道程 {res['road_km']}km / 土曜8:30車{res['drive_minutes']}分→公共交通換算"
+                summary = f"実測道程 {res['road_km']}km / 土曜9:00車{res['drive_minutes']}分→公共交通換算"
                 cache[r["code"]] = {
                     "status": "OK",
                     "road_km": res["road_km"],
@@ -322,12 +322,15 @@ def main():
             r["difficulty"] = d
             r["quest_description"] = DEFAULT_QUEST_TEMPLATES[d]
 
-    with open(MASTER_CSV, "w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
+    try:
+        with open(MASTER_CSV, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(rows)
+        print(f"Master CSV 更新完了: Google Maps 実測反映 {applied} / {len(rows)} 市区町村")
+    except PermissionError:
+        print(f"[WARN] {MASTER_CSV} が他アプリ（Excel等）で開かれているためCSV上書きをスキップし、DB同期を続行します。")
 
-    print(f"Master CSV 更新完了: Google Maps 実測反映 {applied} / {len(rows)} 市区町村")
     sync_to_db(rows)
 
     chart_script = BASE_DIR / "scripts" / "generate_analysis_charts.py"

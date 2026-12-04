@@ -59,10 +59,12 @@ class SettingsUpdate(BaseModel):
     end_time: Optional[str] = None
     team_a_name: Optional[str] = None
     team_a_color: Optional[str] = None
+    team_a_pin: Optional[str] = None
     team_a_members: Optional[str] = None
     team_a_bonus_area: Optional[str] = None
     team_b_name: Optional[str] = None
     team_b_color: Optional[str] = None
+    team_b_pin: Optional[str] = None
     team_b_members: Optional[str] = None
     team_b_bonus_area: Optional[str] = None
     allow_steal: Optional[str] = None

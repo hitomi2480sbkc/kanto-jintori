@@ -37,7 +37,14 @@ PREF_ORDER = ["神奈川県", "東京都", "埼玉県", "千葉県", "茨城県"
 
 
 def load_data() -> pd.DataFrame:
-    df = pd.read_csv(MASTER_CSV, encoding="utf-8-sig")
+    db_path = DATA_DIR / "game.db"
+    if db_path.exists():
+        import sqlite3
+        conn = sqlite3.connect(db_path)
+        df = pd.read_sql_query("SELECT * FROM municipalities", conn)
+        conn.close()
+    else:
+        df = pd.read_csv(MASTER_CSV, encoding="utf-8-sig")
     df["area_km2"] = df["area_km2"].astype(float)
     df["transit_minutes"] = df["transit_minutes"].astype(float)
     df["difficulty"] = df["difficulty"].astype(int)
@@ -114,7 +121,7 @@ def make_scatter_chart(df: pd.DataFrame, source_label: str):
     ax.set_xlim(0, max(df["transit_minutes"].max() + 25, 280))
     ax.set_ylim(2, df["area_km2"].max() * 1.45)
 
-    ax.set_xlabel("たまプラーザ駅（土曜8:30発）からの公共交通機関 所要時間（分）", color="#e2e8f0", fontsize=11, labelpad=10)
+    ax.set_xlabel("たまプラーザ駅（土曜9:00発）からの公共交通機関 所要時間（分）", color="#e2e8f0", fontsize=11, labelpad=10)
     ax.set_ylabel("市区町村の面積（km²・対数スケール）", color="#e2e8f0", fontsize=11, labelpad=10)
     ax.set_title(
         f"関東1都6県 全{len(df)}市区町村：所要時間 × 面積 分布マップ（クエスト難易度設計用）\n[{source_label}]",
@@ -291,7 +298,7 @@ def main():
     df = load_data()
     api_cnt = (df["transit_source"] == "google_maps_api").sum()
     if api_cnt == len(df):
-        source_label = "Google Maps API 実測値（土曜8:30 たまプラーザ発）"
+        source_label = "Google Maps API 実測値（土曜9:00 たまプラーザ発）"
     elif api_cnt > 0:
         source_label = f"Google Maps API実測 {api_cnt}件 ＋ 推定値 {len(df) - api_cnt}件"
     else:

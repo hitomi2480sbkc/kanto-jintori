@@ -11,6 +11,7 @@
 import asyncio
 import base64
 import datetime
+import hmac
 import io
 import json
 import os
@@ -291,14 +292,22 @@ async def login(req: LoginRequest):
             return {"ok": True, "role": "admin", "token": token}
         finally:
             conn.close()
-    elif req.role == "A":
-        if req.pin != TEAM_A_PIN:
-            raise HTTPException(status_code=401, detail="チームAのPINが違います")
-        return {"ok": True, "role": "A", "player_name": req.player_name or "チームAメンバー"}
-    elif req.role == "B":
-        if req.pin != TEAM_B_PIN:
-            raise HTTPException(status_code=401, detail="チームBのPINが違います")
-        return {"ok": True, "role": "B", "player_name": req.player_name or "チームBメンバー"}
+    elif req.role in ("A", "B"):
+        conn = get_conn()
+        try:
+            settings = get_settings(conn)
+        finally:
+            conn.close()
+        if req.role == "A":
+            expected_pin = (settings.get("team_a_pin") or "").strip() or TEAM_A_PIN
+            if not hmac.compare_digest(req.pin, expected_pin):
+                raise HTTPException(status_code=401, detail="チームAのPINが違います")
+            return {"ok": True, "role": "A", "player_name": req.player_name or "チームAメンバー"}
+        else:
+            expected_pin = (settings.get("team_b_pin") or "").strip() or TEAM_B_PIN
+            if not hmac.compare_digest(req.pin, expected_pin):
+                raise HTTPException(status_code=401, detail="チームBのPINが違います")
+            return {"ok": True, "role": "B", "player_name": req.player_name or "チームBメンバー"}
     raise HTTPException(status_code=400, detail="無効なロールです")
 
 
@@ -442,14 +451,19 @@ async def get_game_state(
     api_measured = sum(1 for r in rows if r["transit_source"] == "google_maps_api")
     conn.close()
 
-    # 機密情報はクライアントへ返さない（参加者はWebhook URLも除外）
+    # 機密情報はクライアントへ返さない（参加者はWebhook URL・チームPINも除外）
     safe_settings = dict(settings)
     safe_settings.pop("admin_password_hash", None)
     safe_settings.pop("admin_session_secret", None)
     safe_settings.pop("admin_pw_version", None)
-    if not is_admin:
+    if is_admin:
+        safe_settings["team_a_pin"] = (settings.get("team_a_pin") or "").strip() or TEAM_A_PIN
+        safe_settings["team_b_pin"] = (settings.get("team_b_pin") or "").strip() or TEAM_B_PIN
+    else:
         safe_settings.pop("discord_admin_webhook_url", None)
         safe_settings.pop("discord_player_webhook_url", None)
+        safe_settings.pop("team_a_pin", None)
+        safe_settings.pop("team_b_pin", None)
 
     return {
         "server_time_jst": now_jst_iso(),
@@ -688,6 +702,17 @@ async def admin_update_settings(
                     detail=f"{color_key} は #RRGGBB 形式のカラーコード（例: #ef4444）で指定してください",
                 )
             data[color_key] = normalize_hex_color(raw_c)
+
+    for pin_key in ("team_a_pin", "team_b_pin"):
+        if pin_key in data:
+            raw_p = str(data[pin_key]).strip()
+            if not raw_p or len(raw_p) > 20:
+                conn.close()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{pin_key} は1〜20文字で指定してください",
+                )
+            data[pin_key] = raw_p
 
     for k, v in data.items():
         update_setting(conn, k, str(v))
