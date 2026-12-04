@@ -75,3 +75,9 @@ class SettingsUpdate(BaseModel):
 
 class DiscordTestRequest(BaseModel):
     target: str  # "admin" | "player"
+
+
+class AdminPasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+    confirm_password: Optional[str] = None
