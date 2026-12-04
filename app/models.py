@@ -32,6 +32,7 @@ class MissionCreate(BaseModel):
     reward_area_km2: float = 0.0
     reward_text: str = ""
     status: str = "scheduled"
+    video_url: str = ""
 
 
 class MissionUpdate(BaseModel):
@@ -43,6 +44,7 @@ class MissionUpdate(BaseModel):
     reward_text: Optional[str] = None
     status: Optional[str] = None
     winner_team: Optional[str] = None
+    video_url: Optional[str] = None
 
 
 class RevealScheduleCreate(BaseModel):

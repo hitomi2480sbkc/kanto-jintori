@@ -377,6 +377,22 @@ async function submitClaim(e) {
   }
 }
 
+function extractYouTubeId(url) {
+  if (!url) return "";
+  try {
+    const u = new URL(url);
+    if (u.hostname.includes("youtu.be")) {
+      return u.pathname.replace(/^\//, "").split("/")[0];
+    }
+    if (u.hostname.includes("youtube.com")) {
+      if (u.searchParams.get("v")) return u.searchParams.get("v");
+      const m = u.pathname.match(/\/(?:shorts|embed|live)\/([^/?#]+)/);
+      if (m) return m[1];
+    }
+  } catch {}
+  return "";
+}
+
 function renderMissions() {
   const box = document.getElementById("missionsList");
   const list = gameState?.missions || [];
@@ -393,6 +409,19 @@ function renderMissions() {
       const winner = m.winner_team
         ? `<div style="margin-top:0.4rem;font-size:0.8rem;color:#86efac;">🏆 達成: ${m.winner_team === "A" ? gameState.settings.team_a_name : gameState.settings.team_b_name}</div>`
         : "";
+      const ytId = extractYouTubeId(m.video_url);
+      const videoUrlHtml = m.video_url
+        ? ytId
+          ? `
+            <div style="margin-top:0.55rem;">
+              <div style="position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:8px;background:#000;">
+                <iframe src="https://www.youtube.com/embed/${ytId}" title="ミッション動画" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="position:absolute;top:0;left:0;width:100%;height:100%;"></iframe>
+              </div>
+              <a href="${m.video_url}" target="_blank" rel="noopener" style="display:inline-block;margin-top:0.3rem;font-size:0.78rem;">▶ YouTubeで開く</a>
+            </div>
+          `
+          : `<div style="margin-top:0.5rem;"><a href="${m.video_url}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">🎬 ミッション動画を開く</a></div>`
+        : "";
       const videoHtml = m.has_video
         ? `<video controls playsinline preload="metadata" src="/api/missions/${m.id}/video" style="width:100%;max-height:240px;border-radius:8px;margin-top:0.5rem;background:#000;display:block;"></video>`
         : "";
@@ -401,6 +430,7 @@ function renderMissions() {
           <div class="card-title"><span>${m.title}</span>${stBadge}</div>
           <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:0.4rem;">🕒 ${m.trigger_time} 〜 ${m.end_time} | 🎁 ${m.reward_text || "特別報酬"}</div>
           <div style="font-size:0.86rem;">${m.description}</div>
+          ${videoUrlHtml}
           ${videoHtml}
           ${winner}
         </div>

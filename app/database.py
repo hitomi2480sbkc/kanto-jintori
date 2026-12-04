@@ -178,7 +178,8 @@ def init_db():
             created_at TEXT NOT NULL,
             video_filename TEXT NOT NULL DEFAULT '',
             video_mime TEXT NOT NULL DEFAULT '',
-            video_data_b64 TEXT NOT NULL DEFAULT ''
+            video_data_b64 TEXT NOT NULL DEFAULT '',
+            video_url TEXT NOT NULL DEFAULT ''
         )
         """,
         f"""
@@ -209,6 +210,7 @@ def init_db():
         ("video_filename", "TEXT NOT NULL DEFAULT ''"),
         ("video_mime", "TEXT NOT NULL DEFAULT ''"),
         ("video_data_b64", "TEXT NOT NULL DEFAULT ''"),
+        ("video_url", "TEXT NOT NULL DEFAULT ''"),
     ]
     if conn.postgres:
         for col, col_def in video_cols:

@@ -276,6 +276,14 @@ function renderMissions() {
           : m.status === "scheduled"
           ? `<span class="badge badge-waiting">🕒 予約済</span>`
           : `<span class="badge badge-paused">終了</span>`;
+      const videoUrlBlock = m.video_url
+        ? `
+          <div style="margin:0.35rem 0;">
+            <span class="badge">🔗 動画URL設定済</span>
+            <a href="${m.video_url}" target="_blank" rel="noopener" style="font-size:0.78rem;margin-left:0.35rem;word-break:break-all;">${m.video_url}</a>
+          </div>
+        `
+        : "";
       const videoBlock = m.has_video
         ? `
           <div style="margin:0.45rem 0;">
@@ -289,12 +297,14 @@ function renderMissions() {
           <div class="card-title"><span>${m.title}</span>${stBadge}</div>
           <div style="font-size:0.78rem;color:var(--text-muted);">🕒 ${m.trigger_time}〜${m.end_time} | 報酬: +${m.reward_area_km2} km²</div>
           <div style="font-size:0.84rem;margin:0.4rem 0;">${m.description}</div>
+          ${videoUrlBlock}
           ${videoBlock}
           <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.4rem;">
             ${m.status !== "active" ? `<button class="btn btn-sm btn-warning" onclick="updateMission(${m.id}, {status:'active'})">⚡ 今すぐ発動</button>` : ""}
             ${m.status === "active" ? `<button class="btn btn-sm" onclick="updateMission(${m.id}, {status:'completed'})">完了にする</button>` : ""}
             ${!m.winner_team ? `<button class="btn btn-sm" style="background:${colorA};border-color:${colorA};color:#fff;" onclick="updateMission(${m.id}, {winner_team:'A', status:'completed'})">🏆 A達成(+${m.reward_area_km2})</button>` : ""}
             ${!m.winner_team ? `<button class="btn btn-sm" style="background:${colorB};border-color:${colorB};color:#fff;" onclick="updateMission(${m.id}, {winner_team:'B', status:'completed'})">🏆 B達成(+${m.reward_area_km2})</button>` : ""}
+            <button class="btn btn-sm" onclick="editMissionVideoUrl(${m.id}, ${JSON.stringify(m.video_url || "")})">🔗 ${m.video_url ? "URL変更" : "動画URL設定"}</button>
             <label class="btn btn-sm" style="cursor:pointer;">
               🎬 ${m.has_video ? "動画変更" : "動画追加"}
               <input type="file" accept="video/*" style="display:none;" onchange="uploadMissionVideo(${m.id}, this)" />
@@ -307,6 +317,23 @@ function renderMissions() {
       `;
     })
     .join("");
+}
+
+async function editMissionVideoUrl(id, currentUrl) {
+  const next = prompt("動画URL（YouTube限定公開など・空欄で削除）を入力してください:", currentUrl || "");
+  if (next === null) return;
+  const res = await fetch(`/api/admin/missions/${id}`, {
+    method: "PATCH",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ video_url: next.trim() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast("更新エラー: " + (data.detail || "失敗"));
+    return;
+  }
+  showToast(next.trim() ? "🔗 動画URLを更新しました" : "動画URLを削除しました");
+  await refreshAll();
 }
 
 async function createMission(e) {
@@ -322,6 +349,7 @@ async function createMission(e) {
     fd.append("end_time", document.getElementById("mEnd").value);
     fd.append("reward_area_km2", document.getElementById("mRewardArea").value || "0");
     fd.append("status", document.getElementById("mStatus").value);
+    fd.append("video_url", document.getElementById("mVideoUrl").value.trim());
     const videoInput = document.getElementById("mVideo");
     if (videoInput.files[0]) {
       fd.append("video", videoInput.files[0]);
@@ -338,8 +366,9 @@ async function createMission(e) {
     }
     document.getElementById("mTitle").value = "";
     document.getElementById("mDesc").value = "";
+    document.getElementById("mVideoUrl").value = "";
     videoInput.value = "";
-    showToast(data.has_video ? "🎬 動画付きでミッションを登録しました！" : "ミッションを登録しました！");
+    showToast(data.video_url || data.has_video ? "🎬 動画付きでミッションを登録しました！" : "ミッションを登録しました！");
     await refreshAll();
   } finally {
     btn.disabled = false;

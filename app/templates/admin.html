@@ -150,7 +150,11 @@
                 </div>
               </div>
               <div class="form-group">
-                <label>添付動画ファイル（任意・MP4等 / Discord直接添付は10MB以下推奨・上限25MB）</label>
+                <label>動画URL（任意・YouTube限定公開等 / Discord上で動画プレーヤーが展開されます）</label>
+                <input id="mVideoUrl" class="input" type="url" placeholder="https://youtu.be/... または https://www.youtube.com/watch?v=..." />
+              </div>
+              <div class="form-group">
+                <label>または直接添付する動画ファイル（任意・10MB以下推奨・上限25MB）</label>
                 <input id="mVideo" class="input" type="file" accept="video/*" />
               </div>
               <button type="submit" id="mSubmitBtn" class="btn btn-primary btn-block">⚡ ミッションを登録</button>
@@ -373,6 +377,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script src="/static/js/admin.js?v=20261204b"></script>
+  <script src="/static/js/admin.js?v=20261205"></script>
 </body>
 </html>

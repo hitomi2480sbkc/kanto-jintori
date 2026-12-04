@@ -128,6 +128,7 @@ def fire_and_forget_webhook(
     photo_data_url: str = "",
     attachment: Optional[tuple[str, bytes, str]] = None,
     fallback_note: str = "",
+    follow_up_content: str = "",
 ):
     if not webhook_url:
         return
@@ -138,6 +139,10 @@ def fire_and_forget_webhook(
         )
         if not ok:
             print(f"[discord] webhook failed: {msg}")
+        if follow_up_content:
+            ok2, msg2 = await send_webhook_async(webhook_url, content=follow_up_content)
+            if not ok2:
+                print(f"[discord] follow-up webhook failed: {msg2}")
 
     try:
         asyncio.create_task(_runner())
@@ -196,8 +201,9 @@ def notify_players_mission_activated(
     video_filename: str = "",
     video_mime: str = "",
     video_data_b64: str = "",
+    video_url: str = "",
 ):
-    """プレイヤー向けチャンネルへ、ミッション発動通知（任意動画ファイル添付対応）を送信する。"""
+    """プレイヤー向けチャンネルへ、ミッション発動通知（任意動画ファイル・YouTube等の動画URL自動展開対応）を送信する。"""
     url = resolve_webhook_url(settings, "discord_player_webhook_url", "DISCORD_PLAYER_WEBHOOK_URL")
     if not url:
         return
@@ -225,6 +231,12 @@ def notify_players_mission_activated(
         except Exception:
             attachment = None
 
+    clean_video_url = (video_url or "").strip()
+    follow_up_content = ""
+    if clean_video_url.startswith(("http://", "https://")):
+        # Discordではembeds付きのメッセージだとURLのYouTubeプレーヤー展開が抑止されるため、2通目にURL単体を送信する
+        follow_up_content = f"🎬 ミッション動画\n{clean_video_url}"
+
     embed = {
         "title": f"⚡ ミッション発動：{title}",
         "description": description,
@@ -238,6 +250,7 @@ def notify_players_mission_activated(
         embed=embed,
         attachment=attachment,
         fallback_note=fallback_note,
+        follow_up_content=follow_up_content,
     )
 
 

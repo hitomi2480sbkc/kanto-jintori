@@ -187,6 +187,7 @@ async def scheduler_loop():
                                 video_filename=m.get("video_filename", ""),
                                 video_mime=m.get("video_mime", ""),
                                 video_data_b64=m.get("video_data_b64", ""),
+                                video_url=m.get("video_url", ""),
                             )
                             await broadcaster.broadcast(
                                 "mission_activated",
@@ -424,7 +425,7 @@ async def get_game_state(
 
     mission_cols = (
         "id, title, description, trigger_time, end_time, reward_area_km2, reward_text, "
-        "status, winner_team, activated_at, created_at, video_filename, video_mime, "
+        "status, winner_team, activated_at, created_at, video_filename, video_mime, video_url, "
         "CASE WHEN COALESCE(video_data_b64, '') <> '' THEN 1 ELSE 0 END AS has_video"
     )
     if is_admin:
@@ -825,16 +826,21 @@ async def create_mission_with_video(
     reward_area_km2: float = Form(default=0.0),
     reward_text: str = Form(default=""),
     status: str = Form(default="scheduled"),
+    video_url: str = Form(default=""),
     video: Optional[UploadFile] = File(default=None),
     x_admin_token: Optional[str] = Header(default=None),
 ):
-    """任意の動画ファイル添付付きで新規ミッションを作成・即時発動する。"""
+    """任意の動画URL（YouTube限定公開等）または動画ファイル添付付きで新規ミッションを作成・即時発動する。"""
     verify_admin(x_admin_token)
+    clean_video_url = video_url.strip()
+    if clean_video_url and not clean_video_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="動画URLは http:// または https:// で始まるURLを入力してください")
+
     v_fname, v_mime, v_b64 = "", "", ""
     if video and video.filename:
         raw_bytes = await video.read()
         if len(raw_bytes) > MAX_MISSION_VIDEO_BYTES:
-            raise HTTPException(status_code=413, detail="動画ファイルは25MB以下にしてください（Discord直接添付は10MB以下推奨）")
+            raise HTTPException(status_code=413, detail="動画ファイルは25MB以下にしてください（大きい動画はYouTube限定公開URL欄をご利用ください）")
         if raw_bytes:
             v_fname = os.path.basename(video.filename)
             v_mime = video.content_type or "video/mp4"
@@ -849,8 +855,8 @@ async def create_mission_with_video(
         INSERT INTO missions (
             title, description, trigger_time, end_time,
             reward_area_km2, reward_text, status, activated_at, created_at,
-            video_filename, video_mime, video_data_b64
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            video_filename, video_mime, video_data_b64, video_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             title.strip(),
@@ -865,12 +871,15 @@ async def create_mission_with_video(
             v_fname,
             v_mime,
             v_b64,
+            clean_video_url,
         ),
     )
     add_log(
         conn,
         "mission",
-        f"ミッション作成: {title.strip()} ({trigger_time}〜{end_time})" + (f" [動画: {v_fname}]" if v_fname else ""),
+        f"ミッション作成: {title.strip()} ({trigger_time}〜{end_time})"
+        + (f" [動画URL]" if clean_video_url else "")
+        + (f" [動画: {v_fname}]" if v_fname else ""),
         "admin",
     )
     settings = get_settings(conn)
@@ -889,10 +898,11 @@ async def create_mission_with_video(
             video_filename=v_fname,
             video_mime=v_mime,
             video_data_b64=v_b64,
+            video_url=clean_video_url,
         )
         await broadcaster.broadcast("mission_activated", {"id": mid, "title": title.strip(), "description": description.strip()})
     await broadcaster.broadcast("state_updated", {"reason": "mission_created"})
-    return {"ok": True, "id": mid, "has_video": bool(v_b64), "video_filename": v_fname}
+    return {"ok": True, "id": mid, "has_video": bool(v_b64), "video_filename": v_fname, "video_url": clean_video_url}
 
 
 @app.post("/api/admin/missions/{mission_id}/video")
@@ -949,6 +959,10 @@ async def create_mission(
     x_admin_token: Optional[str] = Header(default=None),
 ):
     verify_admin(x_admin_token)
+    clean_video_url = (req.video_url or "").strip()
+    if clean_video_url and not clean_video_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="動画URLは http:// または https:// で始まるURLを入力してください")
+
     conn = get_conn()
     ts = now_jst_iso()
     activated_at = ts if req.status == "active" else None
@@ -956,8 +970,8 @@ async def create_mission(
         """
         INSERT INTO missions (
             title, description, trigger_time, end_time,
-            reward_area_km2, reward_text, status, activated_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            reward_area_km2, reward_text, status, activated_at, created_at, video_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             req.title,
@@ -969,6 +983,7 @@ async def create_mission(
             req.status,
             activated_at,
             ts,
+            clean_video_url,
         ),
     )
     add_log(conn, "mission", f"ミッション作成: {req.title} ({req.trigger_time}〜{req.end_time})", "admin")
@@ -978,7 +993,16 @@ async def create_mission(
 
     if req.status == "active":
         reward_txt = req.reward_text or (f"ボーナス面積 +{req.reward_area_km2:g} km²" if req.reward_area_km2 else "")
-        notify_players_mission_activated(settings, req.title, req.description, req.trigger_time, req.end_time, reward_txt)
+        notify_players_mission_activated(
+            settings,
+            req.title,
+            req.description,
+            req.trigger_time,
+            req.end_time,
+            reward_txt,
+            mission_id=mid,
+            video_url=clean_video_url,
+        )
         await broadcaster.broadcast("mission_activated", {"id": mid, "title": req.title, "description": req.description})
     await broadcaster.broadcast("state_updated", {"reason": "mission_created"})
     return {"ok": True, "id": mid}
@@ -998,6 +1022,12 @@ async def update_mission(
         raise HTTPException(status_code=404, detail="ミッションが見つかりません")
 
     data = req.model_dump(exclude_none=True)
+    if "video_url" in data:
+        clean_vurl = str(data["video_url"]).strip()
+        if clean_vurl and not clean_vurl.startswith(("http://", "https://")):
+            conn.close()
+            raise HTTPException(status_code=400, detail="動画URLは http:// または https:// で始まるURLを入力してください")
+        data["video_url"] = clean_vurl
     just_activated = data.get("status") == "active" and m["status"] != "active"
     if just_activated:
         data["activated_at"] = now_jst_iso()
@@ -1036,6 +1066,7 @@ async def update_mission(
             video_filename=m.get("video_filename", ""),
             video_mime=m.get("video_mime", ""),
             video_data_b64=m.get("video_data_b64", ""),
+            video_url=data.get("video_url", m.get("video_url", "")),
         )
         await broadcaster.broadcast(
             "mission_activated",
