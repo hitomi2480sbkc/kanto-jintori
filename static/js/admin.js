@@ -497,6 +497,40 @@ async function saveDiscordSettings(e) {
   }
 }
 
+async function changeAdminPassword(e) {
+  e.preventDefault();
+  const current_password = document.getElementById("pwCurrent").value;
+  const new_password = document.getElementById("pwNew").value.trim();
+  const confirm_password = document.getElementById("pwConfirm").value.trim();
+
+  if (new_password.length < 4) {
+    showToast("新しいパスワードは4文字以上にしてください");
+    return;
+  }
+  if (new_password !== confirm_password) {
+    showToast("新しいパスワード（確認）が一致しません");
+    return;
+  }
+
+  const res = await fetch("/api/admin/change-password", {
+    method: "POST",
+    headers: adminHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ current_password, new_password, confirm_password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showToast("変更エラー: " + (data.detail || "失敗"));
+    return;
+  }
+  adminToken = data.token;
+  sessionStorage.setItem("jintori_admin_token", adminToken);
+  document.getElementById("pwCurrent").value = "";
+  document.getElementById("pwNew").value = "";
+  document.getElementById("pwConfirm").value = "";
+  showToast("🔑 管理人パスワードを変更しました！");
+  await refreshAll();
+}
+
 async function testDiscord(target) {
   const res = await fetch("/api/admin/discord/test", {
     method: "POST",

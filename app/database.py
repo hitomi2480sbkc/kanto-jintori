@@ -5,7 +5,10 @@ PostgreSQL（Render等クラウド本番用）および SQLite（ローカル開
 
 import csv
 import datetime
+import hashlib
+import hmac
 import os
+import secrets
 import sqlite3
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -237,12 +240,17 @@ def init_db():
         "discord_admin_webhook_url": "",
         "discord_player_webhook_url": "",
         "app_base_url": "",
+        "admin_pw_version": "1",
     }
     for k, v in default_settings.items():
         conn.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
             (k, v),
         )
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+        ("admin_session_secret", secrets.token_hex(32)),
+    )
 
     # 市区町村マスタ投入（未投入の場合）
     muni_count = conn.fetchval("SELECT COUNT(*) FROM municipalities")
@@ -359,6 +367,59 @@ def add_log(conn: DBConnection, event_type: str, message: str, actor: str = "sys
         "INSERT INTO event_logs (event_type, message, actor, created_at) VALUES (?, ?, ?, ?)",
         (event_type, message, actor, now_jst_iso()),
     )
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("ascii"), 120_000)
+    return f"{salt}${dk.hex()}"
+
+
+def verify_password_hash(password: str, stored_hash: str) -> bool:
+    try:
+        salt, expected_hex = stored_hash.split("$", 1)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("ascii"), 120_000)
+        return hmac.compare_digest(dk.hex(), expected_hex)
+    except Exception:
+        return False
+
+
+def get_or_create_session_secret(conn: DBConnection, settings: dict[str, str]) -> str:
+    secret = (settings.get("admin_session_secret") or "").strip()
+    if not secret:
+        secret = secrets.token_hex(32)
+        update_setting(conn, "admin_session_secret", secret)
+        conn.commit()
+    return secret
+
+
+def verify_admin_password(conn: DBConnection, candidate: str, env_fallback: str) -> bool:
+    settings = get_settings(conn)
+    stored_hash = (settings.get("admin_password_hash") or "").strip()
+    if stored_hash:
+        return verify_password_hash(candidate, stored_hash)
+    return hmac.compare_digest(candidate, env_fallback)
+
+
+def issue_admin_session_token(conn: DBConnection) -> str:
+    settings = get_settings(conn)
+    secret = get_or_create_session_secret(conn, settings)
+    ver = (settings.get("admin_pw_version") or "1").strip()
+    sig = hmac.new(secret.encode("ascii"), ver.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{ver}:{sig}"
+
+
+def verify_admin_session_token(conn: DBConnection, token: Optional[str]) -> bool:
+    if not token or ":" not in token:
+        return False
+    ver_part, sig_part = token.split(":", 1)
+    settings = get_settings(conn)
+    current_ver = (settings.get("admin_pw_version") or "1").strip()
+    secret = (settings.get("admin_session_secret") or "").strip()
+    if not secret or not hmac.compare_digest(ver_part, current_ver):
+        return False
+    expected_sig = hmac.new(secret.encode("ascii"), current_ver.encode("ascii"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig_part, expected_sig)
 
 
 def parse_hhmm(hhmm: str) -> int:

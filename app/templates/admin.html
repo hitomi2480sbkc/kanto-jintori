@@ -273,6 +273,31 @@
             </div>
           </form>
         </div>
+
+        <!-- 管理人パスワード変更 -->
+        <div class="card" style="margin-top:1rem;">
+          <div class="card-title">🔐 管理人パスワード変更</div>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:0.75rem;">
+            変更したパスワードはデータベースに暗号化保存され、次回以降のログインから有効になります。
+          </p>
+          <form onsubmit="changeAdminPassword(event)" class="grid-3">
+            <div class="form-group">
+              <label>現在のパスワード</label>
+              <input id="pwCurrent" class="input" type="password" required autocomplete="current-password" />
+            </div>
+            <div class="form-group">
+              <label>新しいパスワード（4文字以上）</label>
+              <input id="pwNew" class="input" type="password" minlength="4" required autocomplete="new-password" />
+            </div>
+            <div class="form-group">
+              <label>新しいパスワード（確認）</label>
+              <input id="pwConfirm" class="input" type="password" minlength="4" required autocomplete="new-password" />
+            </div>
+            <div style="grid-column: 1 / -1;">
+              <button type="submit" class="btn btn-warning">🔑 パスワードを変更する</button>
+            </div>
+          </form>
+        </div>
       </div>
 
       <!-- Tab 5: ログ -->
@@ -292,11 +317,11 @@
           <div class="form-group">
             <label>難易度 (1〜5)</label>
             <select id="qmDiff" class="select">
-              <option value="1">★1 入門</option>
-              <option value="2">★2 標準</option>
-              <option value="3">★3 中級</option>
-              <option value="4">★4 上級</option>
-              <option value="5">★5 超難関</option>
+              <option value="1">★1 電車通過OK</option>
+              <option value="2">★2 駅周辺</option>
+              <option value="3">★3 現地買い物(コンビニ可)</option>
+              <option value="4">★4 観光・グルメ2枚</option>
+              <option value="5">★5 地域満喫(コンビニ不可)</option>
             </select>
           </div>
           <div class="form-group">
@@ -325,7 +350,7 @@
     <div class="modal-box">
       <h2 style="font-size:1.15rem; margin-bottom:0.4rem;">🔐 管理人ログイン</h2>
       <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.9rem;">
-        管理人パスワードを入力してください。（初期値: <code>admin1234</code> / <code>.env</code>で変更可能）
+        管理人パスワードを入力してください。（初期値: <code>admin1234</code> / 管理人画面内でいつでも変更可能）
       </p>
       <form onsubmit="handleAdminLogin(event)">
         <div class="form-group">
@@ -338,6 +363,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script src="/static/js/admin.js?v=20261129"></script>
+  <script src="/static/js/admin.js?v=20261204"></script>
 </body>
 </html>

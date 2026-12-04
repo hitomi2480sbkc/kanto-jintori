@@ -32,11 +32,15 @@ from app.database import (
     compute_reveal_state,
     get_conn,
     get_settings,
+    hash_password,
     init_db,
     is_postgres,
+    issue_admin_session_token,
     now_jst_iso,
     parse_hhmm,
     update_setting,
+    verify_admin_password,
+    verify_admin_session_token,
 )
 from app.discord_notify import (
     HEX_COLOR_RE,
@@ -50,6 +54,7 @@ from app.discord_notify import (
     send_webhook_async,
 )
 from app.models import (
+    AdminPasswordChangeRequest,
     ClaimReviewRequest,
     DiscordTestRequest,
     LoginRequest,
@@ -233,7 +238,12 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "app" / "templates"))
 
 
 def verify_admin(x_admin_token: Optional[str] = Header(default=None)):
-    if x_admin_token != ADMIN_PASSWORD:
+    conn = get_conn()
+    try:
+        ok = verify_admin_session_token(conn, x_admin_token)
+    finally:
+        conn.close()
+    if not ok:
         raise HTTPException(status_code=401, detail="管理人認証が必要です")
 
 
@@ -273,9 +283,14 @@ async def analytics_page(request: Request):
 @app.post("/api/login")
 async def login(req: LoginRequest):
     if req.role == "admin":
-        if req.pin != ADMIN_PASSWORD:
-            raise HTTPException(status_code=401, detail="管理人パスワードが違います")
-        return {"ok": True, "role": "admin", "token": ADMIN_PASSWORD}
+        conn = get_conn()
+        try:
+            if not verify_admin_password(conn, req.pin, ADMIN_PASSWORD):
+                raise HTTPException(status_code=401, detail="管理人パスワードが違います")
+            token = issue_admin_session_token(conn)
+            return {"ok": True, "role": "admin", "token": token}
+        finally:
+            conn.close()
     elif req.role == "A":
         if req.pin != TEAM_A_PIN:
             raise HTTPException(status_code=401, detail="チームAのPINが違います")
@@ -340,8 +355,8 @@ async def get_game_state(
     viewer_team: str = Query(default="", description="閲覧者のチーム: A | B | admin | ''"),
     x_admin_token: Optional[str] = Header(default=None),
 ):
-    is_admin = viewer_team == "admin" and x_admin_token == ADMIN_PASSWORD
     conn = get_conn()
+    is_admin = viewer_team == "admin" and verify_admin_session_token(conn, x_admin_token)
     settings = get_settings(conn)
     reveal = compute_reveal_state(conn, settings)
 
@@ -427,8 +442,11 @@ async def get_game_state(
     api_measured = sum(1 for r in rows if r["transit_source"] == "google_maps_api")
     conn.close()
 
-    # 参加者には機密のDiscord Webhook URLを返さない
+    # 機密情報はクライアントへ返さない（参加者はWebhook URLも除外）
     safe_settings = dict(settings)
+    safe_settings.pop("admin_password_hash", None)
+    safe_settings.pop("admin_session_secret", None)
+    safe_settings.pop("admin_pw_version", None)
     if not is_admin:
         safe_settings.pop("discord_admin_webhook_url", None)
         safe_settings.pop("discord_player_webhook_url", None)
@@ -686,6 +704,35 @@ async def admin_update_settings(
 
     await broadcaster.broadcast("state_updated", {"reason": "settings_updated"})
     return {"ok": True}
+
+
+@app.post("/api/admin/change-password")
+async def change_admin_password(
+    req: AdminPasswordChangeRequest,
+    x_admin_token: Optional[str] = Header(default=None),
+):
+    """管理人画面から管理人パスワードを変更し、DBへ永続化する。"""
+    verify_admin(x_admin_token)
+    new_pw = req.new_password.strip()
+    if len(new_pw) < 4:
+        raise HTTPException(status_code=400, detail="新しいパスワードは4文字以上で入力してください")
+    if req.confirm_password is not None and new_pw != req.confirm_password.strip():
+        raise HTTPException(status_code=400, detail="新しいパスワード（確認）が一致しません")
+
+    conn = get_conn()
+    try:
+        if not verify_admin_password(conn, req.current_password, ADMIN_PASSWORD):
+            raise HTTPException(status_code=401, detail="現在のパスワードが正しくありません")
+        settings = get_settings(conn)
+        cur_ver = int(settings.get("admin_pw_version") or "1")
+        update_setting(conn, "admin_password_hash", hash_password(new_pw))
+        update_setting(conn, "admin_pw_version", str(cur_ver + 1))
+        add_log(conn, "security", "管理人がパスワードを変更しました", "admin")
+        conn.commit()
+        new_token = issue_admin_session_token(conn)
+        return {"ok": True, "token": new_token}
+    finally:
+        conn.close()
 
 
 @app.post("/api/admin/discord/test")
