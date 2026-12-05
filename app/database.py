@@ -157,6 +157,7 @@ def init_db():
             player_name TEXT NOT NULL,
             comment TEXT NOT NULL DEFAULT '',
             photo_url TEXT NOT NULL DEFAULT '',
+            photo_urls TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'pending',
             admin_note TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
@@ -205,17 +206,21 @@ def init_db():
     for stmt in ddl_statements:
         conn.execute(stmt)
 
-    # 既存の missions テーブルへ動画用カラムを自動マイグレーション
     video_cols = [
         ("video_filename", "TEXT NOT NULL DEFAULT ''"),
         ("video_mime", "TEXT NOT NULL DEFAULT ''"),
         ("video_data_b64", "TEXT NOT NULL DEFAULT ''"),
         ("video_url", "TEXT NOT NULL DEFAULT ''"),
     ]
+    # 既存の claims / missions テーブルへ追加カラムを自動マイグレーション
     if conn.postgres:
+        conn.execute("ALTER TABLE claims ADD COLUMN IF NOT EXISTS photo_urls TEXT NOT NULL DEFAULT '[]'")
         for col, col_def in video_cols:
             conn.execute(f"ALTER TABLE missions ADD COLUMN IF NOT EXISTS {col} {col_def}")
     else:
+        claim_cols = {r["name"] for r in conn.fetchall_dicts("PRAGMA table_info(claims)")}
+        if "photo_urls" not in claim_cols:
+            conn.execute("ALTER TABLE claims ADD COLUMN photo_urls TEXT NOT NULL DEFAULT '[]'")
         existing_cols = {r["name"] for r in conn.fetchall_dicts("PRAGMA table_info(missions)")}
         for col, col_def in video_cols:
             if col not in existing_cols:

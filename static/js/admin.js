@@ -36,6 +36,16 @@ async function handleAdminLogin(e) {
   await refreshAll();
 }
 
+function openPhotoModal(src) {
+  document.getElementById("photoModalImg").src = src;
+  document.getElementById("photoPreviewModal").classList.remove("hidden");
+}
+
+function closePhotoModal() {
+  document.getElementById("photoPreviewModal").classList.add("hidden");
+  document.getElementById("photoModalImg").src = "";
+}
+
 function logoutAdmin() {
   sessionStorage.removeItem("jintori_admin_token");
   adminToken = "";
@@ -122,8 +132,20 @@ function renderClaims() {
           : c.status === "approved"
           ? `<span class="badge badge-running">承認済</span>`
           : `<span class="badge badge-finished">却下</span>`;
-      const photoHtml = c.photo_url
-        ? `<div><a href="${c.photo_url}" target="_blank"><img src="${c.photo_url}" class="claim-photo" alt="証拠写真" /></a></div>`
+      const photos = Array.isArray(c.photos) && c.photos.length > 0 ? c.photos : (c.photo_url ? [c.photo_url] : []);
+      const photoHtml = photos.length > 0
+        ? `
+          <div style="margin-top:0.45rem;">
+            <div style="font-size:0.74rem;color:var(--text-muted);margin-bottom:0.25rem;">📷 証拠写真 (${photos.length}枚・クリックで拡大)</div>
+            <div class="claim-photo-grid">
+              ${photos.map((src, idx) => `
+                <div class="claim-photo-thumb" style="cursor:pointer;" onclick='openPhotoModal(${JSON.stringify(src)})'>
+                  <img src="${src}" alt="証拠写真${idx + 1}" />
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `
         : "";
       const actionsHtml = isPending
         ? `

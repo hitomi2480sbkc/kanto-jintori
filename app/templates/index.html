@@ -153,8 +153,9 @@
                 <textarea id="claimComment" class="textarea" placeholder="例: 駅前モニュメント前で3人全員で撮影しました！"></textarea>
               </div>
               <div class="form-group">
-                <label>証拠写真（任意・スマホカメラ対応）</label>
-                <input id="claimPhoto" class="input" type="file" accept="image/*" />
+                <label>証拠写真（任意・最大5枚までまとめて選択可）</label>
+                <input id="claimPhoto" class="input" type="file" accept="image/*" multiple onchange="handleClaimPhotosSelected(event)" />
+                <div id="claimPhotoPreview" class="claim-photo-grid"></div>
               </div>
               <button type="submit" id="claimSubmitBtn" class="btn btn-primary btn-block">🚩 クエストクリア申請を送る</button>
             </form>
@@ -213,7 +214,7 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/static/js/player.js?v=20261205"></script>
+  <script src="/static/js/player.js?v=20261205b"></script>
 </body>
 
 </html>

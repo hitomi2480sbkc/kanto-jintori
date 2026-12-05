@@ -50,6 +50,7 @@ def _post_webhook_sync(
     content: str = "",
     embed: Optional[dict] = None,
     photo_data_url: str = "",
+    photo_data_urls: Optional[list[str]] = None,
     attachment: Optional[tuple[str, bytes, str]] = None,
     fallback_note: str = "",
 ) -> tuple[bool, str]:
@@ -65,19 +66,29 @@ def _post_webhook_sync(
     if embed_copy:
         payload["embeds"] = [embed_copy]
 
+    photo_list = [p for p in (photo_data_urls or []) if p]
+    if not photo_list and photo_data_url:
+        photo_list = [photo_data_url]
+
     files = None
     if attachment is not None:
         fname, fbytes, fmime = attachment
         files = {"file": (fname or "mission_video.mp4", fbytes, fmime or "video/mp4")}
-    elif photo_data_url and photo_data_url.startswith("data:image/") and "," in photo_data_url:
-        try:
-            b64_part = photo_data_url.split(",", 1)[1]
-            img_bytes = base64.b64decode(b64_part)
+    elif photo_list:
+        multi_files = []
+        for idx, p_url in enumerate(photo_list[:5]):
+            if p_url.startswith("data:image/") and "," in p_url:
+                try:
+                    b64_part = p_url.split(",", 1)[1]
+                    img_bytes = base64.b64decode(b64_part)
+                    fname = f"evidence_{idx + 1}.jpg"
+                    multi_files.append((f"files[{idx}]", (fname, img_bytes, "image/jpeg")))
+                except Exception:
+                    continue
+        if multi_files:
             if embed_copy is not None:
-                embed_copy["image"] = {"url": "attachment://evidence.jpg"}
-            files = {"file": ("evidence.jpg", img_bytes, "image/jpeg")}
-        except Exception:
-            files = None
+                embed_copy["image"] = {"url": f"attachment://{multi_files[0][1][0]}"}
+            files = multi_files
 
     try:
         if files:
@@ -113,11 +124,19 @@ async def send_webhook_async(
     content: str = "",
     embed: Optional[dict] = None,
     photo_data_url: str = "",
+    photo_data_urls: Optional[list[str]] = None,
     attachment: Optional[tuple[str, bytes, str]] = None,
     fallback_note: str = "",
 ) -> tuple[bool, str]:
     return await asyncio.to_thread(
-        _post_webhook_sync, webhook_url, content, embed, photo_data_url, attachment, fallback_note
+        _post_webhook_sync,
+        webhook_url,
+        content,
+        embed,
+        photo_data_url,
+        photo_data_urls,
+        attachment,
+        fallback_note,
     )
 
 
@@ -126,6 +145,7 @@ def fire_and_forget_webhook(
     content: str = "",
     embed: Optional[dict] = None,
     photo_data_url: str = "",
+    photo_data_urls: Optional[list[str]] = None,
     attachment: Optional[tuple[str, bytes, str]] = None,
     fallback_note: str = "",
     follow_up_content: str = "",
@@ -135,7 +155,7 @@ def fire_and_forget_webhook(
 
     async def _runner():
         ok, msg = await send_webhook_async(
-            webhook_url, content, embed, photo_data_url, attachment, fallback_note
+            webhook_url, content, embed, photo_data_url, photo_data_urls, attachment, fallback_note
         )
         if not ok:
             print(f"[discord] webhook failed: {msg}")
@@ -156,7 +176,8 @@ def notify_admin_new_claim(
     player_name: str,
     muni: dict,
     comment: str,
-    photo_data_url: str,
+    photo_data_url: str = "",
+    photo_data_urls: Optional[list[str]] = None,
 ):
     """ゲームマスター向けチャンネルへ、クエストクリア申請の通知を送信する。"""
     url = resolve_webhook_url(settings, "discord_admin_webhook_url", "DISCORD_ADMIN_WEBHOOK_URL")
@@ -171,11 +192,17 @@ def notify_admin_new_claim(
     base = resolve_base_url(settings)
     admin_link = f"{base}/admin" if base else ""
 
+    photo_list = [p for p in (photo_data_urls or []) if p]
+    if not photo_list and photo_data_url:
+        photo_list = [photo_data_url]
+
     fields = [
         {"name": "チーム / 申請者", "value": f"{team_name}（{player_name}）", "inline": True},
         {"name": "対象エリア", "value": f"{muni['prefecture']} **{muni['name']}**", "inline": True},
         {"name": "面積 / 難易度", "value": f"{muni['area_km2']} km² / {'★' * int(muni['difficulty'])}", "inline": True},
     ]
+    if len(photo_list) >= 2:
+        fields.append({"name": "証拠写真", "value": f"{len(photo_list)}枚添付（1枚目は下に表示）", "inline": True})
     if comment:
         fields.append({"name": "報告コメント", "value": comment[:500], "inline": False})
     if admin_link:
@@ -187,7 +214,7 @@ def notify_admin_new_claim(
         "fields": fields,
         "footer": {"text": "管理人画面から承認・却下を行ってください"},
     }
-    fire_and_forget_webhook(url, embed=embed, photo_data_url=photo_data_url)
+    fire_and_forget_webhook(url, embed=embed, photo_data_urls=photo_list)
 
 
 def notify_players_mission_activated(

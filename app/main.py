@@ -484,6 +484,9 @@ async def get_game_state(
 # ========================
 # 参加者向け: クエストクリア申請
 # ========================
+MAX_CLAIM_PHOTOS = 5
+
+
 @app.post("/api/claims")
 async def submit_claim(
     municipality_code: str = Form(...),
@@ -491,9 +494,21 @@ async def submit_claim(
     player_name: str = Form(...),
     comment: str = Form(default=""),
     photo: Optional[UploadFile] = File(default=None),
+    photos: Optional[list[UploadFile]] = File(default=None),
 ):
     if team not in ("A", "B"):
         raise HTTPException(status_code=400, detail="チームは A または B を指定してください")
+
+    upload_files: list[UploadFile] = []
+    if photos:
+        upload_files.extend([f for f in photos if f and f.filename])
+    if photo and photo.filename:
+        upload_files.append(photo)
+    if len(upload_files) > MAX_CLAIM_PHOTOS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"写真は最大{MAX_CLAIM_PHOTOS}枚までアップロードできます",
+        )
 
     conn = get_conn()
     settings = get_settings(conn)
@@ -510,47 +525,64 @@ async def submit_claim(
         conn.close()
         raise HTTPException(status_code=400, detail="既に自チームが獲得済みの市区町村です")
 
-    photo_url = ""
-    if photo and photo.filename:
-        raw_bytes = await photo.read()
+    encoded_photos: list[str] = []
+    for f in upload_files:
+        raw_bytes = await f.read()
         if raw_bytes:
             try:
-                photo_url = encode_photo_to_data_url(raw_bytes)
+                encoded_photos.append(encode_photo_to_data_url(raw_bytes))
             except Exception:
-                photo_url = ""
+                pass
+
+    photo_url = encoded_photos[0] if encoded_photos else ""
+    photo_urls_json = json.dumps(encoded_photos)
 
     ts = now_jst_iso()
     claim_id = conn.insert_and_get_id(
         """
-        INSERT INTO claims (municipality_code, team, player_name, comment, photo_url, status, created_at)
-        VALUES (?, ?, ?, ?, ?, 'pending', ?)
+        INSERT INTO claims (municipality_code, team, player_name, comment, photo_url, photo_urls, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
         """,
-        (municipality_code, team, player_name.strip() or f"チーム{team}", comment.strip(), photo_url, ts),
+        (
+            municipality_code,
+            team,
+            player_name.strip() or f"チーム{team}",
+            comment.strip(),
+            photo_url,
+            photo_urls_json,
+            ts,
+        ),
     )
     add_log(
         conn,
         "claim",
-        f"[{team}] {player_name} が {muni['prefecture']}{muni['name']} のクリア申請を送信",
+        f"[{team}] {player_name} が {muni['prefecture']}{muni['name']} のクリア申請を送信"
+        + (f"（写真{len(encoded_photos)}枚）" if encoded_photos else ""),
         player_name,
     )
     conn.commit()
     conn.close()
 
-    # ゲームマスター向けDiscordチャンネルへ通知（証拠写真付き）
+    # ゲームマスター向けDiscordチャンネルへ通知（証拠写真最大5枚付き）
     notify_admin_new_claim(
         settings,
         team,
         player_name.strip() or f"チーム{team}",
         muni,
         comment.strip(),
-        photo_url,
+        photo_data_urls=encoded_photos,
     )
 
     await broadcaster.broadcast(
         "new_claim",
         {"claim_id": claim_id, "team": team, "municipality_name": muni["name"]},
     )
-    return {"ok": True, "claim_id": claim_id, "has_photo": bool(photo_url)}
+    return {
+        "ok": True,
+        "claim_id": claim_id,
+        "has_photo": bool(encoded_photos),
+        "photo_count": len(encoded_photos),
+    }
 
 
 # ========================
@@ -568,6 +600,20 @@ async def admin_dashboard(x_admin_token: Optional[str] = Header(default=None)):
         LIMIT 100
         """
     )
+    for c in claims:
+        parsed: list[str] = []
+        raw_urls = c.get("photo_urls") or ""
+        if raw_urls:
+            try:
+                loaded = json.loads(raw_urls)
+                if isinstance(loaded, list):
+                    parsed = [x for x in loaded if isinstance(x, str) and x]
+            except Exception:
+                parsed = []
+        if not parsed and c.get("photo_url"):
+            parsed = [c["photo_url"]]
+        c["photos"] = parsed
+
     logs = conn.fetchall_dicts("SELECT * FROM event_logs ORDER BY id DESC LIMIT 60")
     schedules = conn.fetchall_dicts("SELECT * FROM reveal_schedules ORDER BY reveal_time ASC")
     conn.close()

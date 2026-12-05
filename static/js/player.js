@@ -337,6 +337,55 @@ function renderSelectedDetail() {
   }
 }
 
+let selectedClaimFiles = [];
+
+function handleClaimPhotosSelected(e) {
+  const incoming = Array.from(e.target.files || []);
+  if (incoming.length === 0) return;
+
+  for (const file of incoming) {
+    if (selectedClaimFiles.length >= 5) {
+      showToast("写真は最大5枚まで選択できます");
+      break;
+    }
+    const dup = selectedClaimFiles.some(
+      (f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified
+    );
+    if (!dup) {
+      selectedClaimFiles.push(file);
+    }
+  }
+  e.target.value = "";
+  renderClaimPhotoPreview();
+}
+
+function removeClaimPhoto(idx) {
+  selectedClaimFiles.splice(idx, 1);
+  renderClaimPhotoPreview();
+}
+
+function renderClaimPhotoPreview() {
+  const box = document.getElementById("claimPhotoPreview");
+  if (!box) return;
+  if (selectedClaimFiles.length === 0) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML =
+    `<div style="grid-column:1/-1;font-size:0.75rem;color:var(--text-muted);">選択中: ${selectedClaimFiles.length} / 5 枚</div>` +
+    selectedClaimFiles
+      .map((file, idx) => {
+        const url = URL.createObjectURL(file);
+        return `
+          <div class="claim-photo-thumb">
+            <img src="${url}" alt="プレビュー${idx + 1}" onload="URL.revokeObjectURL(this.src)" />
+            <button type="button" class="claim-photo-remove" onclick="removeClaimPhoto(${idx})" title="削除">×</button>
+          </div>
+        `;
+      })
+      .join("");
+}
+
 async function submitClaim(e) {
   e.preventDefault();
   if (!viewerTeam) {
@@ -356,9 +405,8 @@ async function submitClaim(e) {
     fd.append("team", viewerTeam);
     fd.append("player_name", playerName || `チーム${viewerTeam}`);
     fd.append("comment", document.getElementById("claimComment").value);
-    const photoInput = document.getElementById("claimPhoto");
-    if (photoInput.files[0]) {
-      fd.append("photo", photoInput.files[0]);
+    for (const file of selectedClaimFiles.slice(0, 5)) {
+      fd.append("photos", file);
     }
     const res = await fetch("/api/claims", { method: "POST", body: fd });
     const data = await res.json();
@@ -366,7 +414,9 @@ async function submitClaim(e) {
       throw new Error(data.detail || "送信に失敗しました");
     }
     document.getElementById("claimComment").value = "";
-    photoInput.value = "";
+    document.getElementById("claimPhoto").value = "";
+    selectedClaimFiles = [];
+    renderClaimPhotoPreview();
     showToast("🚩 クリア申請を管理人に送信しました！承認をお待ちください。");
     await fetchState();
   } catch (err) {

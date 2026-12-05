@@ -359,6 +359,17 @@
     </div>
   </div>
 
+  <!-- 証拠写真拡大モーダル -->
+  <div id="photoPreviewModal" class="modal-backdrop hidden" onclick="closePhotoModal()">
+    <div class="modal-box" style="max-width:92vw; width:auto; padding:0.75rem;" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+        <span style="font-weight:700; font-size:0.9rem;">📷 証拠写真プレビュー</span>
+        <button type="button" class="btn btn-sm" onclick="closePhotoModal()">✕ 閉じる</button>
+      </div>
+      <img id="photoModalImg" src="" alt="拡大写真" style="max-width:85vw; max-height:78vh; border-radius:8px; display:block;" />
+    </div>
+  </div>
+
   <!-- 管理人ログインモーダル -->
   <div id="adminLoginModal" class="modal-backdrop hidden">
     <div class="modal-box">
@@ -377,6 +388,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script src="/static/js/admin.js?v=20261205"></script>
+  <script src="/static/js/admin.js?v=20261205b"></script>
 </body>
 </html>
